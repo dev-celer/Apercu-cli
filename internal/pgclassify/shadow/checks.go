@@ -116,7 +116,7 @@ func (m *Checks) Record(s Scope) {
 			}
 		case ir.SubDropColumn:
 			for _, reached := range s.reached(table) {
-				m.dropColumn(s, reached, sub.Name)
+				m.dropColumn(s, reached, sub.Name, sub.Flags.Cascade)
 			}
 		case ir.SubRenameColumn:
 			for _, reached := range s.reached(table) {
@@ -189,9 +189,12 @@ func builtOn(constraint held, column string) bool {
 }
 
 // dropColumn follows a column the migration drops: the server drops every constraint and index built on it and the
-// sequences it owns with it, and, under CASCADE, the foreign keys that point at it.
-func (m *Checks) dropColumn(s Scope, table pgcatalog.RelationInfo, column string) {
+// sequences it owns with it, and, under CASCADE, the foreign keys that point at it and the views reading it.
+func (m *Checks) dropColumn(s Scope, table pgcatalog.RelationInfo, column string, cascade bool) {
 	key := table.Key()
+	if cascade {
+		m.dropColumnViews(s, key, column)
+	}
 	for _, constraint := range s.State.Constraints(key) {
 		if builtOn(constraint, column) {
 			m.deleteConstraint(s, key, constraint)
@@ -207,6 +210,17 @@ func (m *Checks) dropColumn(s Scope, table pgcatalog.RelationInfo, column string
 	}
 	m.dropSequences(s, table, column, false)
 	m.recorder.DeleteColumn(key, column)
+}
+
+// dropColumnViews drops with a column the views reading it, with what a CASCADE dropping them takes along.
+func (m *Checks) dropColumnViews(s Scope, table pgcatalog.RelationKey, column string) {
+	info, ok := s.State.Column(table, column)
+	if !ok || info.Num == 0 {
+		return
+	}
+	for _, dropped := range s.State.DroppedWith(true, s.State.ViewDependentsOfColumn(table, info.Num)...) {
+		m.recorder.Drop(dropped)
+	}
 }
 
 // markNotNull records whether a column holds no NULL, under the name it goes by now.

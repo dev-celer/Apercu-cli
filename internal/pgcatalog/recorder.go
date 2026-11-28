@@ -115,6 +115,12 @@ func (r *Recorder) SetSequenceOwner(sequence RelationKey, owner SequenceOwner) {
 	r.state.overlay.OwnedSequences[sequence] = owner
 }
 
+// SetViewSources records the relations the query of a view or a materialized view reads, in place of what it read
+// before.
+func (r *Recorder) SetViewSources(view RelationKey, sources []RelationKey) {
+	r.state.overlay.ViewSources[view] = sources
+}
+
 // SetIndex records the table and the columns of an index the migration creates.
 func (r *Recorder) SetIndex(key RelationKey, state IndexState) {
 	r.state.overlay.setIndex(key, state)

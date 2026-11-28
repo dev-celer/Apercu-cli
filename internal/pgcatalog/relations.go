@@ -3,6 +3,7 @@ package pgcatalog
 import (
 	"apercu-cli/helper"
 	"fmt"
+	"slices"
 	"strings"
 
 	"apercu-cli/internal/pgcatalog/snapshot"
@@ -202,19 +203,35 @@ func (r *relationIndex) partitionDescendants(parent RelationKey) []RelationKey {
 
 // descend walks a tree with the children function provided, filter and return the list of relation encountered.
 func descend(parent RelationKey, children func(RelationKey) []Link, keep func(Link) bool) []RelationKey {
+	return walk([]RelationKey{parent}, func(key RelationKey) []RelationKey {
+		var out []RelationKey
+		for _, link := range children(key) {
+			if keep(link) {
+				out = append(out, link.Child)
+			}
+		}
+		return out
+	})
+}
+
+// walk lists every relation next reaches from the roots, once and nearest first, the roots left out.
+func walk(roots []RelationKey, next func(RelationKey) []RelationKey) []RelationKey {
 	var out []RelationKey
-	seen := map[RelationKey]bool{parent: true}
-	queue := []RelationKey{parent}
+	seen := map[RelationKey]bool{}
+	for _, root := range roots {
+		seen[root] = true
+	}
+	queue := slices.Clone(roots)
 	for len(queue) > 0 {
 		current := queue[0]
 		queue = queue[1:]
-		for _, link := range children(current) {
-			if !keep(link) || seen[link.Child] {
+		for _, child := range next(current) {
+			if seen[child] {
 				continue
 			}
-			seen[link.Child] = true
-			out = append(out, link.Child)
-			queue = append(queue, link.Child)
+			seen[child] = true
+			out = append(out, child)
+			queue = append(queue, child)
 		}
 	}
 	return out

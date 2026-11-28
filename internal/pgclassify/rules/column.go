@@ -87,26 +87,15 @@ func ruleDropColumn(s engine.Scope, sub ir.Subcommand) engine.Effect {
 	e := engine.NewEffect(s, "R-AT-DROPCOL", "the column is marked dropped in the catalog; existing rows keep their pages until something else rewrites them")
 	column, ok := s.Column(sub.Name)
 	if !ok || column.Num == 0 {
-		// A column the migration added has no view reading it yet.
+		// Only the snapshot views say which columns they read, and none of them reads a column the migration added.
 		return e
 	}
-	dependents := s.State.ViewDependentsOfColumn(s.Relation().Relation.OID, column.Num)
+	dependents := s.State.ViewDependentsOfColumn(s.Relation().Key(), column.Num)
 	if len(dependents) == 0 {
 		return e
 	}
-	for _, dep := range dependents {
-		rel, ok := s.State.ByOID(dep.DependentRelID)
-		if !ok {
-			continue
-		}
-		e.Touches = append(e.Touches, engine.Touch{
-			Info: s.InfoOf(rel),
-			Lock: pgcontract.LockAccessExclusive,
-			Op:   pgcontract.OpKindMetadata,
-			Role: pgcontract.TargetRoleImplicit,
-		})
-	}
-	e.Message += fmt.Sprintf("; %d view(s) read this column and are dropped with it under CASCADE, or refuse the statement without it", len(e.Touches))
+	e.Touches = append(e.Touches, implicitDrops(s, append(dependents, s.State.ViewsBuiltOn(dependents...)...))...)
+	e.Message += fmt.Sprintf("; %d view(s) read this column and are dropped with it under CASCADE, with every view built on them, or refuse the statement without it", len(dependents))
 	return e
 }
 

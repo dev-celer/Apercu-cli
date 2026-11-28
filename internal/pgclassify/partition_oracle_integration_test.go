@@ -125,6 +125,20 @@ CREATE TABLE sc_s2 (id int GENERATED ALWAYS AS IDENTITY, v text);
 CREATE TABLE sc_s3 (id serial, v text);
 CREATE TABLE sc_s4 (id int, v text);
 CREATE SEQUENCE sc_s4_seq;
+CREATE TABLE sc_v1 (id int, a int);
+CREATE VIEW sc_v1_v AS SELECT id FROM sc_v1;
+CREATE MATERIALIZED VIEW sc_v1_m AS SELECT id FROM sc_v1_v;
+CREATE TABLE sc_v2 (id int);
+CREATE TABLE sc_v2b (id int);
+CREATE VIEW sc_v2_v AS SELECT id FROM sc_v2;
+CREATE TABLE sc_v3 (id int);
+CREATE TABLE sc_v4 (id int);
+CREATE VIEW sc_v4_v AS SELECT id FROM sc_v4;
+CREATE TABLE sc_v5 (id int, a int, b int);
+CREATE VIEW sc_v5_v AS SELECT id, a FROM sc_v5;
+CREATE MATERIALIZED VIEW sc_v5_m AS SELECT id FROM sc_v5_v;
+CREATE TABLE sc_v6 (id int, a int, b int);
+CREATE VIEW sc_v6_v AS SELECT id, a FROM sc_v6;
 
 INSERT INTO m SELECT i, i % 200, CASE WHEN i % 3 = 0 THEN 'x' ELSE 'y' END, (i % 200) + 1 FROM generate_series(1, 400) i;
 -- The default partition holds rows outside every bound the scripts attach, so it is never in the way.
@@ -176,6 +190,13 @@ INSERT INTO sc_s1 (v) VALUES ('a');
 INSERT INTO sc_s2 (v) VALUES ('a');
 INSERT INTO sc_s3 (v) VALUES ('a');
 INSERT INTO sc_s4 VALUES (1, 'a');
+INSERT INTO sc_v1 VALUES (1, 1);
+INSERT INTO sc_v2 VALUES (1);
+INSERT INTO sc_v2b VALUES (1);
+INSERT INTO sc_v3 VALUES (1);
+INSERT INTO sc_v4 VALUES (1);
+INSERT INTO sc_v5 VALUES (1, 1, 1);
+INSERT INTO sc_v6 VALUES (1, 1, 1);
 ANALYZE;
 `
 
@@ -423,6 +444,30 @@ var lockScenarios = []lockScenario{
 	{
 		setup: []string{"ALTER SEQUENCE sc_s4_seq OWNED BY sc_s4.id"},
 		sql:   "TRUNCATE sc_s4 RESTART IDENTITY",
+	},
+	// A CASCADE takes the views built on what it drops, through other views too, as the setup left them: not one a
+	// CREATE OR REPLACE took off the table or one already dropped. REFRESH reads what the setup's matview reads.
+	{
+		sql: "DROP TABLE sc_v1 CASCADE",
+	},
+	{
+		setup: []string{"CREATE OR REPLACE VIEW sc_v2_v AS SELECT id FROM sc_v2b"},
+		sql:   "DROP TABLE sc_v2 CASCADE",
+	},
+	{
+		setup: []string{"CREATE MATERIALIZED VIEW sc_v3_m AS SELECT id FROM sc_v3"},
+		sql:   "REFRESH MATERIALIZED VIEW sc_v3_m",
+	},
+	{
+		setup: []string{"DROP VIEW sc_v4_v"},
+		sql:   "DROP TABLE sc_v4 CASCADE",
+	},
+	{
+		sql: "ALTER TABLE sc_v5 DROP COLUMN a CASCADE",
+	},
+	{
+		setup: []string{"CREATE OR REPLACE VIEW sc_v6_v AS SELECT id, b AS a FROM sc_v6"},
+		sql:   "ALTER TABLE sc_v6 DROP COLUMN a CASCADE",
 	},
 	// The column rules read the column as the setup left it: a second retype compares with the first's type, an
 	// added column has the type and NOT NULL it was added with.

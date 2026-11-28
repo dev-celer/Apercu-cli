@@ -127,20 +127,7 @@ func ownedSequenceTargets(s engine.Scope, info pgcatalog.RelationInfo) []engine.
 	if !info.Exists() {
 		return nil
 	}
-	var targets []engine.Touch
-	for _, key := range s.State.SequencesOwnedBy(info.Key()) {
-		sequence, ok := s.State.RelationByKey(key)
-		if !ok {
-			continue
-		}
-		targets = append(targets, engine.Touch{
-			Info: sequence,
-			Lock: pgcontract.LockAccessExclusive,
-			Op:   pgcontract.OpKindMetadata,
-			Role: pgcontract.TargetRoleImplicit,
-		})
-	}
-	return targets
+	return implicitDrops(s, s.State.SequencesOwnedBy(info.Key()))
 }
 
 // ruleLock is R-MT-LOCK.

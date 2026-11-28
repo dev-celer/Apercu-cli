@@ -66,7 +66,8 @@ func (s *Relations) declare(statement ir.Statement, context session.Context) {
 
 // link updates the shadow overlay's parent-child links for the ones a statement draws or breaks, and the index trees
 // and trigger clones that follow a partition coming or going, so the statements after it expand through the tree the
-// migration has built so far. It also records the triggers a statement creates, renames or drops.
+// migration has built so far. It also records the triggers a statement creates, renames or drops, and what the
+// views it defines read.
 // The server never combines ATTACH or DETACH with another clause, so the statement's own expansion
 // is the tree before it, and the next one's is the tree after it.
 func (s *Relations) link(statement ir.Statement, context session.Context) {
@@ -78,6 +79,7 @@ func (s *Relations) link(statement ir.Statement, context session.Context) {
 		return
 	}
 	s.triggers(statement, named)
+	s.viewSources(statement, named, context)
 
 	for _, sub := range statement.Subcommands {
 		if len(sub.Relations) == 0 {
@@ -175,44 +177,11 @@ func (s *Relations) resolve(ref ir.RelationRef, context session.Context) (pgcata
 }
 
 // drop removes a relation from the shadow overlay with what goes with it: its partitions, which the server
-// always drops along, its indexes and the sequences its columns own, and with CASCADE its inheritance children and the views built on it.
+// always drops along, its indexes and the sequences its columns own, and with CASCADE its inheritance children and
+// the views built on any of them, through other views too.
 func (s *Relations) drop(key pgcatalog.RelationKey, cascade bool) {
-	state := s.recorder.State()
-	dropped := []pgcatalog.RelationKey{key}
-	if cascade {
-		dropped = append(dropped, state.Descendants(key)...)
-	} else {
-		dropped = append(dropped, state.PartitionDescendants(key)...)
-	}
-
-	var out []pgcatalog.RelationKey
-	seen := map[pgcatalog.RelationKey]bool{}
-	add := func(key pgcatalog.RelationKey) {
-		if !seen[key] {
-			seen[key] = true
-			out = append(out, key)
-		}
-	}
-	for _, key := range dropped {
-		add(key)
-		for _, index := range state.IndexesOf(key) {
-			add(index.Key)
-		}
-		for _, sequence := range state.SequencesOwnedBy(key) {
-			add(sequence)
-		}
-		oid, ok := key.OID()
-		if !ok {
-			continue
-		}
-		if cascade {
-			for _, view := range state.ViewDependents(oid) {
-				add(pgcatalog.KeyFromOID(view.DependentRelID))
-			}
-		}
-	}
-	for _, key := range out {
-		s.recorder.Drop(key)
+	for _, dropped := range s.recorder.State().DroppedWith(cascade, key) {
+		s.recorder.Drop(dropped)
 	}
 }
 
@@ -222,7 +191,7 @@ func (s *Relations) Declare(statement ir.Statement, context session.Context) {
 }
 
 // Link records the partition and inheritance edges a statement that ran draws or breaks, and the index trees and
-// trigger clones that follow them, and the triggers it creates, renames or drops.
+// trigger clones that follow them, the triggers it creates, renames or drops, and what the views it defines read.
 func (s *Relations) Link(statement ir.Statement, context session.Context) {
 	s.link(statement, context)
 }

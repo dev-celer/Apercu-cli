@@ -754,22 +754,19 @@ func TestViewDependents(t *testing.T) {
 		users := findOID(t, catalog, "users")
 		activeUsers := findOID(t, catalog, "active_users")
 
-		deps := catalog.ViewDependents(users)
-		require.NotEmpty(t, deps)
-		for _, dep := range deps {
-			assert.Equal(t, users, dep.ReferencedRelID)
-		}
+		// One per view, however many of the table's columns it reads.
+		assert.Equal(t, []RelationKey{KeyFromOID(activeUsers)}, catalog.ViewDependents(KeyFromOID(users)))
+		assert.Equal(t, []RelationKey{KeyFromOID(users)}, catalog.ViewSources(KeyFromOID(activeUsers)))
 
 		email, ok := catalog.Column(KeyFromOID(users), "email")
 		require.True(t, ok)
-		onColumn := catalog.ViewDependentsOfColumn(users, email.Num)
-		require.NotEmpty(t, onColumn, "a column-level edge is what makes DROP COLUMN decidable")
-		assert.Equal(t, activeUsers, onColumn[0].DependentRelID)
+		onColumn := catalog.ViewDependentsOfColumn(KeyFromOID(users), email.Num)
+		assert.Equal(t, []RelationKey{KeyFromOID(activeUsers)}, onColumn, "a column-level edge is what makes DROP COLUMN decidable")
 
 		// created_at is in the table but in no view, so dropping it cascades to nothing.
 		createdAt, ok := catalog.Column(KeyFromOID(users), "created_at")
 		require.True(t, ok)
-		assert.Empty(t, catalog.ViewDependentsOfColumn(users, createdAt.Num))
+		assert.Empty(t, catalog.ViewDependentsOfColumn(KeyFromOID(users), createdAt.Num))
 	})
 }
 

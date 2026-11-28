@@ -38,19 +38,25 @@ func ruleDropView(s engine.Scope) engine.Effect {
 	return e
 }
 
-// viewDependents is the views and materialized views a CASCADE takes with it.
+// viewDependents is the views and materialized views a CASCADE takes with it, the ones built on them included.
 func viewDependents(s engine.Scope, info pgcatalog.RelationInfo) []engine.Touch {
 	if !info.Exists() {
 		return nil
 	}
+	return implicitDrops(s, s.State.ViewsBuiltOn(info.Key()))
+}
+
+// implicitDrops is the relations a statement drops or resets along with the ones it names, each held at ACCESS
+// EXCLUSIVE.
+func implicitDrops(s engine.Scope, keys []pgcatalog.RelationKey) []engine.Touch {
 	var targets []engine.Touch
-	for _, dep := range s.State.ViewDependents(info.Relation.OID) {
-		rel, ok := s.State.ByOID(dep.DependentRelID)
+	for _, key := range keys {
+		relation, ok := s.State.RelationByKey(key)
 		if !ok {
 			continue
 		}
 		targets = append(targets, engine.Touch{
-			Info: s.InfoOf(rel),
+			Info: relation,
 			Lock: pgcontract.LockAccessExclusive,
 			Op:   pgcontract.OpKindMetadata,
 			Role: pgcontract.TargetRoleImplicit,
@@ -92,13 +98,13 @@ func matViewSources(s engine.Scope, info pgcatalog.RelationInfo) []engine.Touch 
 		return nil
 	}
 	var targets []engine.Touch
-	for _, dep := range s.State.ViewSources(info.Relation.OID) {
-		rel, ok := s.State.ByOID(dep.ReferencedRelID)
+	for _, key := range s.State.ViewSources(info.Key()) {
+		source, ok := s.State.RelationByKey(key)
 		if !ok {
 			continue
 		}
 		targets = append(targets, engine.Touch{
-			Info: s.InfoOf(rel),
+			Info: source,
 			Lock: pgcontract.LockAccessShare,
 			Op:   pgcontract.OpKindNone,
 			Role: pgcontract.TargetRoleResolved,

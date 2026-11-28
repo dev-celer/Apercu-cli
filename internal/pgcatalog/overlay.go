@@ -30,6 +30,9 @@ type shadowOverlay struct {
 	Triggers map[RelationKey]map[string]TriggerState
 	// OwnedSequences are keyed by the sequence.
 	OwnedSequences map[RelationKey]SequenceOwner
+	// ViewSources are the relations the query of a view or a materialized view the migration defined reads, keyed by
+	// the view. An entry stands for every dependency the snapshot holds for that view.
+	ViewSources map[RelationKey][]RelationKey
 
 	// Blind says DDL this file cannot read ran (DO, CALL, CREATE EXTENSION), so an object can hold a name nothing recorded.
 	Blind bool
@@ -169,6 +172,7 @@ func newShadowOverlay() *shadowOverlay {
 		Indexes:          map[RelationKey]IndexState{},
 		Triggers:         map[RelationKey]map[string]TriggerState{},
 		OwnedSequences:   map[RelationKey]SequenceOwner{},
+		ViewSources:      map[RelationKey][]RelationKey{},
 		Unresolved:       map[helper.FullRelationName]struct{}{},
 	}
 }
@@ -235,6 +239,7 @@ func (o *shadowOverlay) drop(key RelationKey) {
 	delete(o.Indexes, key)
 	delete(o.Triggers, key)
 	delete(o.OwnedSequences, key)
+	delete(o.ViewSources, key)
 }
 
 // rename moves a relation to its new name.

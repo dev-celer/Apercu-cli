@@ -942,25 +942,119 @@ func fromSnapshotTrigger(trigger snapshot.Trigger) TriggerInfo {
 	return TriggerInfo{Name: trigger.Name, TriggerState: TriggerState{Row: trigger.Row()}}
 }
 
-// ViewDependents lists the views and matviews built on a relation.
-func (s *State) ViewDependents(relID snapshot.OID) []snapshot.ViewDep {
-	return s.catalog.relations.viewDeps[relID]
+// ViewDependents lists the views and matviews built directly on a relation: the snapshot's the migration neither
+// dropped nor redefined, then the ones it defined.
+func (s *State) ViewDependents(key RelationKey) []RelationKey {
+	var out []RelationKey
+	if oid, ok := key.OID(); ok {
+		for _, dep := range s.catalog.relations.viewDeps[oid] {
+			out = s.appendSnapshotView(out, KeyFromOID(dep.DependentRelID))
+		}
+	}
+	var defined []RelationKey
+	for view, sources := range s.overlay.ViewSources {
+		if !slices.Contains(sources, key) {
+			continue
+		}
+		if _, live := s.RelationByKey(view); live {
+			defined = append(defined, view)
+		}
+	}
+	slices.SortFunc(defined, compareKeys)
+	return append(out, defined...)
 }
 
 // ViewSources lists the relations a view or a materialized view reads.
-func (s *State) ViewSources(relID snapshot.OID) []snapshot.ViewDep {
-	return s.catalog.relations.viewSources[relID]
-}
-
-// ViewDependentsOfColumn lists the views and matviews built on a relation that read one particular column.
-func (s *State) ViewDependentsOfColumn(relID snapshot.OID, num int16) []snapshot.ViewDep {
-	var deps []snapshot.ViewDep
-	for _, dep := range s.catalog.relations.viewDeps[relID] {
-		if dep.ReferencedAttNum == num {
-			deps = append(deps, dep)
+func (s *State) ViewSources(key RelationKey) []RelationKey {
+	var out []RelationKey
+	if sources, defined := s.overlay.ViewSources[key]; defined {
+		for _, source := range sources {
+			if _, live := s.RelationByKey(source); live {
+				out = append(out, source)
+			}
+		}
+		return out
+	}
+	if oid, ok := key.OID(); ok {
+		for _, dep := range s.catalog.relations.viewSources[oid] {
+			source := KeyFromOID(dep.ReferencedRelID)
+			if slices.Contains(out, source) {
+				continue
+			}
+			if _, live := s.RelationByKey(source); live {
+				out = append(out, source)
+			}
 		}
 	}
-	return deps
+	return out
+}
+
+// ViewDependentsOfColumn lists the views and matviews built on a relation that read one of its snapshot columns, by
+// its attnum. The overlay does not know which columns the views the migration defined read, and they are left out.
+func (s *State) ViewDependentsOfColumn(key RelationKey, num int16) []RelationKey {
+	var out []RelationKey
+	if oid, ok := key.OID(); ok {
+		for _, dep := range s.catalog.relations.viewDeps[oid] {
+			if dep.ReferencedAttNum == num {
+				out = s.appendSnapshotView(out, KeyFromOID(dep.DependentRelID))
+			}
+		}
+	}
+	return out
+}
+
+// ViewsBuiltOn lists the views and matviews built on the relations, directly or through other views: what a CASCADE
+// dropping them takes along, nearest first.
+func (s *State) ViewsBuiltOn(relations ...RelationKey) []RelationKey {
+	return walk(relations, s.ViewDependents)
+}
+
+// DroppedWith lists what dropping the relations takes along, the relations first: their partitions, which the server
+// always drops along, and with CASCADE their inheritance children and the views built on any of them, through other
+// views too, then the indexes of each and the sequences its columns own.
+func (s *State) DroppedWith(cascade bool, relations ...RelationKey) []RelationKey {
+	dropped := slices.Clone(relations)
+	for _, key := range relations {
+		if cascade {
+			dropped = append(dropped, s.Descendants(key)...)
+		} else {
+			dropped = append(dropped, s.PartitionDescendants(key)...)
+		}
+	}
+	if cascade {
+		dropped = append(dropped, s.ViewsBuiltOn(dropped...)...)
+	}
+
+	var out []RelationKey
+	seen := map[RelationKey]bool{}
+	add := func(key RelationKey) {
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	for _, key := range dropped {
+		add(key)
+		for _, index := range s.IndexesOf(key) {
+			add(index.Key)
+		}
+		for _, sequence := range s.SequencesOwnedBy(key) {
+			add(sequence)
+		}
+	}
+	return out
+}
+
+// appendSnapshotView adds a view the snapshot records as a dependent, once, unless the migration dropped it or
+// redefined its query.
+func (s *State) appendSnapshotView(out []RelationKey, view RelationKey) []RelationKey {
+	if _, redefined := s.overlay.ViewSources[view]; redefined || slices.Contains(out, view) {
+		return out
+	}
+	if _, live := s.RelationByKey(view); !live {
+		return out
+	}
+	return append(out, view)
 }
 
 // Database-wide definitions the migration does not change as far as the overlay knows: the catalog answers.
