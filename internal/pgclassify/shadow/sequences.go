@@ -14,19 +14,19 @@ import (
 // owns none, its parent's serves it.
 
 // addSequence records the sequence a serial or identity column definition builds.
-func (m *Checks) addSequence(s Scope, table pgcatalog.RelationInfo, def *ir.ColumnDef) {
+func (sh *Shadow) addSequence(s Scope, table pgcatalog.RelationInfo, def *ir.ColumnDef) {
 	switch {
 	case def == nil || def.Name == "":
 	case def.Generated.IsIdentity():
-		m.ownSequence(s, table, def.Name, def.SequenceName, true)
+		sh.ownSequence(s, table, def.Name, def.SequenceName, true)
 	case isSerial(def.Type):
-		m.ownSequence(s, table, def.Name, "", false)
+		sh.ownSequence(s, table, def.Name, "", false)
 	}
 }
 
 // ownSequence records a sequence a column owns, under the name an identity's SEQUENCE NAME gives it or the one the
 // server's ChooseRelationName picks: <table>_<column>_seq, numbered past every relation of the schema.
-func (m *Checks) ownSequence(s Scope, table pgcatalog.RelationInfo, column, name string, identity bool) {
+func (sh *Shadow) ownSequence(s Scope, table pgcatalog.RelationInfo, column, name string, identity bool) {
 	if name == "" {
 		name = chooseName(table.Name.Table, column, "seq", func(name string) bool {
 			return s.State.Holds(helper.FullRelationName{Schema: table.Name.Schema, Table: name})
@@ -34,35 +34,35 @@ func (m *Checks) ownSequence(s Scope, table pgcatalog.RelationInfo, column, name
 	} else if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
 		name = name[dot+1:]
 	}
-	sequence := m.recorder.Declare(helper.FullRelationName{Schema: table.Name.Schema, Table: name}, pgcontract.RelationKindSequence.Relkind())
-	m.recorder.SetSequenceOwner(sequence, pgcatalog.SequenceOwner{Table: table.Key(), Column: column, Identity: identity})
+	sequence := sh.recorder.Declare(helper.FullRelationName{Schema: table.Name.Schema, Table: name}, pgcontract.RelationKindSequence.Relkind())
+	sh.recorder.SetSequenceOwner(sequence, pgcatalog.SequenceOwner{Table: table.Key(), Column: column, Identity: identity})
 }
 
 // likeIdentities gives a table built LIKE another INCLUDING IDENTITY a sequence of its own for each identity column.
-func (m *Checks) likeIdentities(s Scope, table, source pgcatalog.RelationInfo) {
+func (sh *Shadow) likeIdentities(s Scope, table, source pgcatalog.RelationInfo) {
 	if !source.Exists() {
 		return
 	}
 	for _, sequence := range s.State.SequencesOwnedBy(source.Key()) {
 		if owner, ok := s.State.SequenceOwner(sequence); ok && owner.Identity {
-			m.ownSequence(s, table, owner.Column, "", true)
+			sh.ownSequence(s, table, owner.Column, "", true)
 		}
 	}
 }
 
 // dropSequences drops the sequences a column of the table owns, its identity's alone when identityOnly.
-func (m *Checks) dropSequences(s Scope, table pgcatalog.RelationInfo, column string, identityOnly bool) {
+func (sh *Shadow) dropSequences(s Scope, table pgcatalog.RelationInfo, column string, identityOnly bool) {
 	for _, sequence := range s.State.SequencesOwnedBy(table.Key()) {
 		owner, ok := s.State.SequenceOwner(sequence)
 		if ok && owner.Column == column && (owner.Identity || !identityOnly) {
-			m.recorder.Drop(sequence)
+			sh.recorder.Drop(sequence)
 		}
 	}
 }
 
 // ownedBy records the owner a CREATE SEQUENCE or ALTER SEQUENCE … OWNED BY gives the sequence: a column of a table
 // of its schema, or none.
-func (m *Checks) ownedBy(s Scope) {
+func (sh *Shadow) ownedBy(s Scope) {
 	if len(s.Statement.Relations) == 0 {
 		return
 	}
@@ -75,7 +75,7 @@ func (m *Checks) ownedBy(s Scope) {
 		return
 	}
 	if strings.EqualFold(value, "none") {
-		m.recorder.SetSequenceOwner(sequence.Key(), pgcatalog.SequenceOwner{})
+		sh.recorder.SetSequenceOwner(sequence.Key(), pgcatalog.SequenceOwner{})
 		return
 	}
 	dot := strings.LastIndexByte(value, '.')
@@ -90,7 +90,7 @@ func (m *Checks) ownedBy(s Scope) {
 	if !table.Exists() {
 		return
 	}
-	m.recorder.SetSequenceOwner(sequence.Key(), pgcatalog.SequenceOwner{Table: table.Key(), Column: value[dot+1:]})
+	sh.recorder.SetSequenceOwner(sequence.Key(), pgcatalog.SequenceOwner{Table: table.Key(), Column: value[dot+1:]})
 }
 
 // optionValue is the value of an unqualified option, the last one when the list names it twice, and whether it does.

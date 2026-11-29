@@ -10,7 +10,7 @@ import (
 // No other trigger of a partition can take a name its parent's trigger holds, so a clone is known by its name.
 
 // triggers records what CREATE TRIGGER, DROP TRIGGER and ALTER TRIGGER … RENAME do to a table's triggers.
-func (s *Relations) triggers(statement ir.Statement, table pgcatalog.RelationInfo) {
+func (sh *Shadow) triggers(statement ir.Statement, table pgcatalog.RelationInfo) {
 	if len(statement.Subcommands) != 1 {
 		return
 	}
@@ -21,40 +21,40 @@ func (s *Relations) triggers(statement ir.Statement, table pgcatalog.RelationInf
 		trigger := pgcatalog.TriggerState{Row: statement.Flags.Row}
 		holders := []pgcatalog.RelationKey{table.Key()}
 		if trigger.Row {
-			holders = withPartitions(s.recorder.State(), table.Key())
+			holders = withPartitions(sh.recorder.State(), table.Key())
 		}
 		for _, holder := range holders {
-			s.recorder.SetTrigger(holder, sub.Name, trigger)
+			sh.recorder.SetTrigger(holder, sub.Name, trigger)
 		}
 	case "DROP TRIGGER":
-		for _, holder := range s.triggerHolders(table.Key(), sub.Name) {
-			s.recorder.DeleteTrigger(holder, sub.Name)
+		for _, holder := range sh.triggerHolders(table.Key(), sub.Name) {
+			sh.recorder.DeleteTrigger(holder, sub.Name)
 		}
 	case "ALTER TRIGGER RENAME":
-		for _, holder := range s.triggerHolders(table.Key(), sub.Name) {
-			s.recorder.RenameTrigger(holder, sub.Name, sub.NewName)
+		for _, holder := range sh.triggerHolders(table.Key(), sub.Name) {
+			sh.recorder.RenameTrigger(holder, sub.Name, sub.NewName)
 		}
 	}
 }
 
 // cloneTriggers gives a new partition, and the partitions below it, a clone of each of its parent's row triggers.
-func (s *Relations) cloneTriggers(parent, partition pgcatalog.RelationInfo) {
-	state := s.recorder.State()
+func (sh *Shadow) cloneTriggers(parent, partition pgcatalog.RelationInfo) {
+	state := sh.recorder.State()
 	holders := withPartitions(state, partition.Key())
 	for _, trigger := range state.TriggersOf(parent.Key()) {
 		if !trigger.Row {
 			continue
 		}
 		for _, holder := range holders {
-			s.recorder.SetTrigger(holder, trigger.Name, trigger.TriggerState)
+			sh.recorder.SetTrigger(holder, trigger.Name, trigger.TriggerState)
 		}
 	}
 }
 
 // detachTriggers takes the clones of its former parent's row triggers off a detached partition and the partitions
 // below it.
-func (s *Relations) detachTriggers(parent, partition pgcatalog.RelationInfo) {
-	state := s.recorder.State()
+func (sh *Shadow) detachTriggers(parent, partition pgcatalog.RelationInfo) {
+	state := sh.recorder.State()
 	holders := withPartitions(state, partition.Key())
 	for _, trigger := range state.TriggersOf(parent.Key()) {
 		if !trigger.Row {
@@ -62,15 +62,15 @@ func (s *Relations) detachTriggers(parent, partition pgcatalog.RelationInfo) {
 		}
 		for _, holder := range holders {
 			if _, ok := state.TriggerByName(holder, trigger.Name); ok {
-				s.recorder.DeleteTrigger(holder, trigger.Name)
+				sh.recorder.DeleteTrigger(holder, trigger.Name)
 			}
 		}
 	}
 }
 
 // triggerHolders is a table holding a trigger, and the partitions below it holding its clones.
-func (s *Relations) triggerHolders(table pgcatalog.RelationKey, name string) []pgcatalog.RelationKey {
-	state := s.recorder.State()
+func (sh *Shadow) triggerHolders(table pgcatalog.RelationKey, name string) []pgcatalog.RelationKey {
+	state := sh.recorder.State()
 	if _, ok := state.TriggerByName(table, name); !ok {
 		return nil
 	}

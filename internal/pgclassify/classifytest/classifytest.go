@@ -15,6 +15,7 @@ import (
 	"apercu-cli/internal/pgclassify"
 	"apercu-cli/internal/pgclassify/session"
 	"apercu-cli/internal/pgclassify/shadow"
+	"apercu-cli/internal/pgclassify/stmt"
 	"apercu-cli/internal/pgclassify/validate"
 	"apercu-cli/internal/pgcontract"
 	"apercu-cli/internal/pgparse"
@@ -206,13 +207,16 @@ func RunRecorded(t *testing.T, catalog *pgcatalog.Catalog, recorder *pgcatalog.R
 	statements := pgparse.Parse(script)
 	require.NotEmpty(t, statements)
 	sess := session.NewSession(catalog)
-	relations := shadow.NewRelations(recorder)
+	recorded := shadow.New(recorder)
 	contexts := make([]session.Context, 0, len(statements))
 	for _, statement := range statements {
 		context := sess.Next(statement)
-		relations.Declare(statement, context)
-		relations.Link(statement, context)
-		relations.Retire(statement, context)
+		if recorder != nil {
+			scope := shadow.Scope{View: stmt.New(recorder.State(), context, statement)}
+			recorded.Declare(scope)
+			recorded.Apply(scope)
+			recorded.Retire(scope)
+		}
 		contexts = append(contexts, context)
 	}
 	return statements, contexts

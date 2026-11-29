@@ -5,16 +5,9 @@ import (
 
 	"apercu-cli/helper"
 	"apercu-cli/internal/pgcatalog"
-	"apercu-cli/internal/pgclassify/session"
 	"apercu-cli/internal/pgcontract"
 	"apercu-cli/internal/pgparse/ir"
 )
-
-// Relations drives the relation half of the shadow overlay: what each statement creates, links,
-// drops, renames or moves.
-type Relations struct {
-	recorder *pgcatalog.Recorder
-}
 
 // creations maps a command that brings a relation into existence to the position of that relation in the statement's relation list.
 // CREATE INDEX names its table first and the index second, everything else names only what it creates.
@@ -28,8 +21,9 @@ var creations = map[pgcontract.Command]int{
 }
 
 // declare update the shadow overlay on object creation.
-func (s *Relations) declare(statement ir.Statement, context session.Context) {
-	if s.recorder == nil || !statement.Parsed() {
+func (sh *Shadow) declare(s Scope) {
+	statement := s.Statement
+	if !statement.Parsed() {
 		return
 	}
 
@@ -39,8 +33,8 @@ func (s *Relations) declare(statement ir.Statement, context session.Context) {
 	}
 	if statement.Command == "CREATE INDEX" && len(statement.Relations) > 0 && len(statement.Subcommands) > 0 {
 		// An index lands in its table's schema, not in the first schema of the search path.
-		if table := s.recorder.State().Resolve(statement.Relations[0].Name, context.SearchPath); table.Exists() {
-			s.declareIndex(statement, table)
+		if table := s.Resolve(statement.Relations[0]); table.Exists() {
+			sh.declareIndex(statement, table)
 			return
 		}
 	}
@@ -52,7 +46,7 @@ func (s *Relations) declare(statement ir.Statement, context session.Context) {
 	name := created.Name
 	if name.Schema == "" {
 		// An unqualified CREATE lands in the first schema of the search path.
-		name.Schema = context.CreationSchema()
+		name.Schema = s.Context.CreationSchema()
 		if name.Schema == "" {
 			return
 		}
@@ -61,61 +55,24 @@ func (s *Relations) declare(statement ir.Statement, context session.Context) {
 	if relkind == "" {
 		return
 	}
-	s.recorder.Declare(helper.FullRelationName{Schema: name.Schema, Table: name.Table}, relkind)
+	sh.recorder.Declare(helper.FullRelationName{Schema: name.Schema, Table: name.Table}, relkind)
 }
 
-// link updates the shadow overlay's parent-child links for the ones a statement draws or breaks, and the index trees
-// and trigger clones that follow a partition coming or going, so the statements after it expand through the tree the
-// migration has built so far. It also records the triggers a statement creates, renames or drops, and what the
-// views it defines read.
-// The server never combines ATTACH or DETACH with another clause, so the statement's own expansion
-// is the tree before it, and the next one's is the tree after it.
-func (s *Relations) link(statement ir.Statement, context session.Context) {
-	if s.recorder == nil || !statement.Parsed() || len(statement.Relations) == 0 {
+// link records the edges a statement draws or breaks and what follows them (see partitions.go), so the statements
+// after it expand through the tree the migration has built so far. It also records the triggers a statement creates,
+// renames or drops, and what the views it defines read.
+func (sh *Shadow) link(s Scope) {
+	statement := s.Statement
+	if !statement.Parsed() || len(statement.Relations) == 0 {
 		return
 	}
-	named, ok := s.resolve(statement.Relations[0], context)
+	named, ok := resolve(s, statement.Relations[0])
 	if !ok {
 		return
 	}
-	s.triggers(statement, named)
-	s.viewSources(statement, named, context)
-
-	for _, sub := range statement.Subcommands {
-		if len(sub.Relations) == 0 {
-			continue
-		}
-		other, ok := s.resolve(sub.Relations[0], context)
-		if !ok {
-			continue
-		}
-		switch {
-		case sub.Kind == ir.SubAttachPartition && statement.Command == "CREATE TABLE":
-			// CREATE TABLE … PARTITION OF names the new table first and its parent in the clause.
-			s.recorder.Link(pgcatalog.Link{Parent: other.Key(), Child: named.Key(),
-				ParentIsPartitioned: true, IsDefaultPartition: sub.Value == "DEFAULT"})
-			s.cloneIndexes(other, named)
-			s.cloneTriggers(other, named)
-		case sub.Kind == ir.SubAttachPartition:
-			// ALTER TABLE … ATTACH PARTITION, and ALTER INDEX … ATTACH PARTITION for an index tree, which draws its
-			// one edge.
-			s.recorder.Link(pgcatalog.Link{Parent: named.Key(), Child: other.Key(),
-				ParentIsPartitioned: true, IsDefaultPartition: sub.Value == "DEFAULT"})
-			if !pgcontract.RelationKindFromRelkind(named.Relation.Kind).IsIndex() {
-				s.cloneIndexes(named, other)
-				s.cloneTriggers(named, other)
-			}
-		case sub.Kind == ir.SubDetachPartition:
-			s.detachTriggers(named, other)
-			s.recorder.Unlink(named.Key(), other.Key())
-			s.detachIndexes(named, other)
-		case sub.Kind == ir.SubAddInherit:
-			// INHERITS and ALTER TABLE … INHERIT both name the child first.
-			s.recorder.Link(pgcatalog.Link{Parent: other.Key(), Child: named.Key()})
-		case sub.Kind == ir.SubDropInherit:
-			s.recorder.Unlink(other.Key(), named.Key())
-		}
-	}
+	sh.triggers(statement, named)
+	sh.viewSources(s, named)
+	sh.tree(s, named)
 }
 
 // relationCommands are the commands whose RENAME and SET SCHEMA act on a relation, not on a type or a function.
@@ -125,16 +82,17 @@ var relationCommands = map[string]bool{
 
 // retire updates the shadow overlay for the relations a statement drops, renames or moves to another schema. A
 // renamed relation keeps its key, so nothing keyed by it has to follow.
-func (s *Relations) retire(statement ir.Statement, context session.Context) {
-	if s.recorder == nil || !statement.Parsed() || len(statement.Relations) == 0 {
+func (sh *Shadow) retire(s Scope) {
+	statement := s.Statement
+	if !statement.Parsed() || len(statement.Relations) == 0 {
 		return
 	}
 
 	command := string(statement.Command)
 	if object, ok := strings.CutPrefix(command, "DROP "); ok && relationCommands[object] {
 		for _, ref := range statement.Relations {
-			if info, ok := s.resolve(ref, context); ok {
-				s.drop(info.Key(), statement.Flags.Cascade)
+			if info, ok := resolve(s, ref); ok {
+				sh.drop(info.Key(), statement.Flags.Cascade)
 			}
 		}
 		return
@@ -147,61 +105,40 @@ func (s *Relations) retire(statement ir.Statement, context session.Context) {
 		return
 	}
 	sub := statement.Subcommands[0]
-	info, ok := s.resolve(statement.Relations[0], context)
+	info, ok := resolve(s, statement.Relations[0])
 	if !ok {
 		return
 	}
 	switch {
 	case renames && sub.Kind == ir.SubRenameRelation:
-		s.recorder.Rename(info.Key(), helper.FullRelationName{Schema: info.Name.Schema, Table: sub.NewName})
+		sh.recorder.Rename(info.Key(), helper.FullRelationName{Schema: info.Name.Schema, Table: sub.NewName})
 	case moves && sub.Kind == ir.SubSetSchema:
-		s.recorder.Rename(info.Key(), helper.FullRelationName{Schema: sub.Value, Table: info.Name.Table})
+		sh.recorder.Rename(info.Key(), helper.FullRelationName{Schema: sub.Value, Table: info.Name.Table})
 		// A table's indexes and the sequences it owns follow it into the new schema.
-		state := s.recorder.State()
+		state := sh.recorder.State()
 		followers := state.SequencesOwnedBy(info.Key())
 		for _, index := range state.IndexesOf(info.Key()) {
 			followers = append(followers, index.Key)
 		}
 		for _, key := range followers {
 			if follower, ok := state.RelationByKey(key); ok {
-				s.recorder.Rename(key, helper.FullRelationName{Schema: sub.Value, Table: follower.Name.Table})
+				sh.recorder.Rename(key, helper.FullRelationName{Schema: sub.Value, Table: follower.Name.Table})
 			}
 		}
 	}
 }
 
-// resolve finds the relation a statement names, false when nothing holds it.
-func (s *Relations) resolve(ref ir.RelationRef, context session.Context) (pgcatalog.RelationInfo, bool) {
-	info := s.recorder.State().Resolve(ref.Name, context.SearchPath)
+// resolve finds the relation a statement names as the state stands now, false when nothing holds it.
+func resolve(s Scope, ref ir.RelationRef) (pgcatalog.RelationInfo, bool) {
+	info := s.Resolve(ref)
 	return info, info.Exists()
 }
 
 // drop removes a relation from the shadow overlay with what goes with it: its partitions, which the server
 // always drops along, its indexes and the sequences its columns own, and with CASCADE its inheritance children and
 // the views built on any of them, through other views too.
-func (s *Relations) drop(key pgcatalog.RelationKey, cascade bool) {
-	for _, dropped := range s.recorder.State().DroppedWith(cascade, key) {
-		s.recorder.Drop(dropped)
+func (sh *Shadow) drop(key pgcatalog.RelationKey, cascade bool) {
+	for _, dropped := range sh.recorder.State().DroppedWith(cascade, key) {
+		sh.recorder.Drop(dropped)
 	}
-}
-
-// Declare records in the shadow overlay what the statement creates.
-func (s *Relations) Declare(statement ir.Statement, context session.Context) {
-	s.declare(statement, context)
-}
-
-// Link records the partition and inheritance edges a statement that ran draws or breaks, and the index trees and
-// trigger clones that follow them, the triggers it creates, renames or drops, and what the views it defines read.
-func (s *Relations) Link(statement ir.Statement, context session.Context) {
-	s.link(statement, context)
-}
-
-// Retire records the relations a statement that ran drops, renames or moves.
-func (s *Relations) Retire(statement ir.Statement, context session.Context) {
-	s.retire(statement, context)
-}
-
-// NewRelations records into recorder. A nil recorder records nothing.
-func NewRelations(recorder *pgcatalog.Recorder) *Relations {
-	return &Relations{recorder: recorder}
 }

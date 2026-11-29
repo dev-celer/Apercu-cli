@@ -12,12 +12,12 @@ import (
 
 // declareIndex records the index a CREATE INDEX builds on a table, under the name it was given or the one the server
 // generates, and, unless ONLY stops it, the index it builds or adopts on each partition.
-func (s *Relations) declareIndex(statement ir.Statement, table pgcatalog.RelationInfo) {
+func (sh *Shadow) declareIndex(statement ir.Statement, table pgcatalog.RelationInfo) {
 	sub := statement.Subcommands[0]
 	if sub.Index == nil {
 		return
 	}
-	state := s.recorder.State()
+	state := sh.recorder.State()
 	var name helper.FullRelationName
 	if len(statement.Relations) > 1 {
 		name = helper.FullRelationName{Schema: table.Name.Schema, Table: statement.Relations[1].Name.Table}
@@ -28,29 +28,29 @@ func (s *Relations) declareIndex(statement ir.Statement, table pgcatalog.Relatio
 		name = indexName(state, table.Name, sub.Index.ColumnNames())
 	}
 
-	index := s.recorder.Declare(name, indexRelkind(table))
+	index := sh.recorder.Declare(name, indexRelkind(table))
 	shape := pgcatalog.NewIndexState(table.Key(), statement)
-	s.recorder.SetIndex(index, shape)
+	sh.recorder.SetIndex(index, shape)
 	if statement.Relations[0].Only {
 		return
 	}
-	for _, partition := range s.partitions(table) {
-		s.attachIndex(index, shape, partition)
+	for _, partition := range sh.partitions(table) {
+		sh.attachIndex(index, shape, partition)
 	}
 }
 
 // cloneIndexes gives a new partition an index for each index of its parent. The constraints' indexes are left to
 // the constraints, which hold their names.
-func (s *Relations) cloneIndexes(parent, partition pgcatalog.RelationInfo) {
-	for index, shape := range plainIndexes(s.recorder.State(), parent) {
-		s.attachIndex(index, shape, partition)
+func (sh *Shadow) cloneIndexes(parent, partition pgcatalog.RelationInfo) {
+	for index, shape := range plainIndexes(sh.recorder.State(), parent) {
+		sh.attachIndex(index, shape, partition)
 	}
 }
 
 // attachIndex gives one partition its index in a tree: the one it already has in it, an index of its own that
 // matches and is in no tree yet, or a new one named after the parent index's columns. Its own partitions follow.
-func (s *Relations) attachIndex(parent pgcatalog.RelationKey, shape pgcatalog.IndexState, table pgcatalog.RelationInfo) {
-	state := s.recorder.State()
+func (sh *Shadow) attachIndex(parent pgcatalog.RelationKey, shape pgcatalog.IndexState, table pgcatalog.RelationInfo) {
+	state := sh.recorder.State()
 	attached := map[pgcatalog.RelationKey]bool{}
 	for _, link := range state.Children(parent) {
 		attached[link.Child] = true
@@ -69,29 +69,29 @@ func (s *Relations) attachIndex(parent pgcatalog.RelationKey, shape pgcatalog.In
 		}
 	}
 	if !found {
-		index = declareIndexOn(s.recorder, table, indexName(state, table.Name, shape.IndexNameSources), shape)
+		index = declareIndexOn(sh.recorder, table, indexName(state, table.Name, shape.IndexNameSources), shape)
 	}
-	s.recorder.Link(pgcatalog.Link{Parent: parent, Child: index, ParentIsPartitioned: true})
-	for _, partition := range s.partitions(table) {
-		s.attachIndex(index, shape, partition)
+	sh.recorder.Link(pgcatalog.Link{Parent: parent, Child: index, ParentIsPartitioned: true})
+	for _, partition := range sh.partitions(table) {
+		sh.attachIndex(index, shape, partition)
 	}
 }
 
 // detachIndexes takes a detached partition's indexes out of its former parent's trees. They stay on the table.
-func (s *Relations) detachIndexes(parent, partition pgcatalog.RelationInfo) {
-	state := s.recorder.State()
+func (sh *Shadow) detachIndexes(parent, partition pgcatalog.RelationInfo) {
+	state := sh.recorder.State()
 	for _, index := range state.IndexesOf(partition.Key()) {
 		for _, link := range state.Parents(index.Key) {
 			if owner, ok := state.TableOfIndex(link.Parent); ok && owner.Key() == parent.Key() {
-				s.recorder.Unlink(link.Parent, index.Key)
+				sh.recorder.Unlink(link.Parent, index.Key)
 			}
 		}
 	}
 }
 
 // partitions is the partitions directly below a table.
-func (s *Relations) partitions(table pgcatalog.RelationInfo) []pgcatalog.RelationInfo {
-	state := s.recorder.State()
+func (sh *Shadow) partitions(table pgcatalog.RelationInfo) []pgcatalog.RelationInfo {
+	state := sh.recorder.State()
 	var out []pgcatalog.RelationInfo
 	for _, link := range state.Children(table.Key()) {
 		if partition, ok := state.RelationByKey(link.Child); ok && link.ParentIsPartitioned {

@@ -9,6 +9,7 @@ import (
 	"apercu-cli/internal/pgclassify/classifytest"
 	"apercu-cli/internal/pgclassify/session"
 	"apercu-cli/internal/pgclassify/shadow"
+	"apercu-cli/internal/pgclassify/stmt"
 	"apercu-cli/internal/pgparse"
 	"apercu-cli/internal/pgparse/ir"
 
@@ -25,7 +26,7 @@ func runCycles(t *testing.T, catalog *pgcatalog.Catalog, cycles ...string) ([]ir
 	if catalog != nil {
 		recorder = pgcatalog.NewRecorder(catalog)
 	}
-	relations := shadow.NewRelations(recorder)
+	recorded := shadow.New(recorder)
 	var statements []ir.Statement
 	var contexts []session.Context
 	for cycle, script := range cycles {
@@ -33,7 +34,9 @@ func runCycles(t *testing.T, catalog *pgcatalog.Catalog, cycles ...string) ([]ir
 		require.NotEmpty(t, parsed)
 		for _, statement := range parsed {
 			context := sess.NextInCycle(statement, cycle)
-			relations.Declare(statement, context)
+			if recorder != nil {
+				recorded.Declare(shadow.Scope{View: stmt.New(recorder.State(), context, statement)})
+			}
 			statements = append(statements, statement)
 			contexts = append(contexts, context)
 		}

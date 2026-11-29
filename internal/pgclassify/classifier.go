@@ -14,15 +14,14 @@ import (
 
 // Classifier walks a migration in order and produces one record per statement.
 type Classifier struct {
-	recorder  *pgcatalog.Recorder
-	session   *session.Session
-	relations *shadow.Relations
-	checks    *shadow.Checks
+	recorder *pgcatalog.Recorder
+	session  *session.Session
+	shadow   *shadow.Shadow
 }
 
 func NewClassifier(catalog *pgcatalog.Catalog) *Classifier {
 	recorder := pgcatalog.NewRecorder(catalog)
-	return &Classifier{recorder: recorder, session: session.NewSession(catalog), relations: shadow.NewRelations(recorder), checks: shadow.NewChecks(recorder)}
+	return &Classifier{recorder: recorder, session: session.NewSession(catalog), shadow: shadow.New(recorder)}
 }
 
 // State is the database as the statements classified so far left it.
@@ -59,7 +58,6 @@ func (c *Classifier) classify(statement ir.Statement, context session.Context) p
 		analysis.Subcommands = append(analysis.Subcommands, sub.Kind.String())
 	}
 	if !statement.Parsed() {
-		c.relations.Declare(statement, context)
 		c.recorder.MarkBlind()
 		return analysis
 	}
@@ -70,7 +68,7 @@ func (c *Classifier) classify(statement ir.Statement, context session.Context) p
 		analysis.Findings = findings
 		analysis.Errors = errors
 	}
-	c.relations.Declare(statement, context)
+	c.shadow.Declare(ruled.Scope)
 
 	// Server refusal checks
 	refusals := validate.VersionGate(c.State().Version(), statement)
@@ -81,8 +79,7 @@ func (c *Classifier) classify(statement ir.Statement, context session.Context) p
 
 	ran := !analysis.HasErrors()
 	if ran {
-		c.relations.Link(statement, context)
-		c.checks.Record(ruled.Scope)
+		c.shadow.Apply(ruled.Scope)
 	}
 
 	collapseStatementLocks(analysis.Findings)
@@ -95,7 +92,7 @@ func (c *Classifier) classify(statement ir.Statement, context session.Context) p
 
 	// Drops and renames come last: everything above reads the relations under the names the statement used.
 	if ran {
-		c.relations.Retire(statement, context)
+		c.shadow.Retire(ruled.Scope)
 	}
 	return analysis
 }
