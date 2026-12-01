@@ -4,7 +4,9 @@ package pgclassify
 import (
 	"slices"
 
+	"apercu-cli/helper"
 	"apercu-cli/internal/pgcatalog"
+	"apercu-cli/internal/pgclassify/grade"
 	"apercu-cli/internal/pgclassify/validate"
 	"apercu-cli/internal/pgcontract"
 	"apercu-cli/internal/pgparse"
@@ -13,6 +15,11 @@ import (
 
 // Analyze is the migration pipeline's entry point. It parses every event, classifies the statements
 func Analyze(catalog *pgcatalog.Catalog, events []pgcontract.QueryEvent) pgcontract.MigrationAnalysis {
+	return AnalyzeWith(catalog, grade.Default(), events)
+}
+
+// AnalyzeWith is Analyze with the thresholds the finding levels are graded on.
+func AnalyzeWith(catalog *pgcatalog.Catalog, thresholds grade.Thresholds, events []pgcontract.QueryEvent) pgcontract.MigrationAnalysis {
 	classifier := NewClassifier(catalog)
 	intake := parseEvents(events)
 
@@ -20,7 +27,7 @@ func Analyze(catalog *pgcatalog.Catalog, events []pgcontract.QueryEvent) pgcontr
 	for _, source := range intake {
 		statement := classifier.NextInCycle(source.statement, source.cycle)
 		statement.Cycle = source.cycle
-		levelGrading(classifier.State(), statement.Findings)
+		levelGrading(classifier.State(), thresholds, statement.Findings)
 		analysis.Versions = validate.MigrationVersions(analysis.Versions, source.statement, statement.Errors)
 		analysis.Statements = append(analysis.Statements, statement)
 	}
@@ -74,24 +81,114 @@ func parseEvents(events []pgcontract.QueryEvent) []source {
 	return intake
 }
 
-// levelGrading set the finding level for a relation.
-func levelGrading(state *pgcatalog.State, findings []pgcontract.Finding) {
+// levelGrading set the finding level from the production workload and traffic of its targets.
+//
+// A finding graded below Low is information rather than a warning. A finding a target can't be graded for is left as is.
+func levelGrading(state *pgcatalog.State, thresholds grade.Thresholds, findings []pgcontract.Finding) {
 	for i, finding := range findings {
 		// Handle per-finding decided level
 		if finding.Level.Decided() || len(finding.Targets) == 0 {
 			continue
 		}
-		// TODO Handle grading based on prod stats
-		created := true
+		levels := make([]pgcontract.Level, 0, len(finding.Targets))
+		graded := true
 		for _, target := range finding.Targets {
-			if !state.CreatedByMigration(target.Relation.Name) {
-				created = false
+			level, ok := targetLevel(state, thresholds, target)
+			if !ok {
+				graded = false
 				break
 			}
+			levels = append(levels, level)
 		}
-		// Handle grading for relation created by the migration
-		if created {
-			findings[i].Level = pgcontract.LevelLow
+		if !graded {
+			continue
+		}
+
+		level := pgcontract.MaxLevel(levels...)
+		findings[i].Level = level
+		if level.Decided() {
+			findings[i].Severity = max(finding.Severity, pgcontract.SeverityWarn)
+		} else if finding.Severity != pgcontract.SeverityError {
+			findings[i].Severity = pgcontract.SeverityInfo
 		}
 	}
+}
+
+// targetLevel grades one target, false when production lacks what it is graded on.
+func targetLevel(state *pgcatalog.State, thresholds grade.Thresholds, target pgcontract.Target) (pgcontract.Level, bool) {
+	info, found := state.Find(target.Relation.Name)
+	if !found {
+		return pgcontract.LevelUnset, false
+	}
+	pin := thresholds.Pin(pinName(info))
+
+	workload, ok := targetWorkload(info, pin, target.OpKind, thresholds)
+	if !ok {
+		return pgcontract.LevelUnset, false
+	}
+	if workload == pgcontract.WorkloadNone {
+		return pgcontract.GradeLevel(workload, pgcontract.TrafficCold), true
+	}
+
+	traffic, ok := targetTraffic(state, info, pin, target.Lock, thresholds)
+	if !ok {
+		return pgcontract.LevelUnset, false
+	}
+	return pgcontract.GradeLevel(workload, traffic), true
+}
+
+// pinName is the name a relation is pinned under: its production name, or for a created one, its current name.
+func pinName(info pgcatalog.RelationInfo) helper.FullRelationName {
+	if info.Origin == pgcatalog.OriginExisting {
+		return info.Relation.RelationName()
+	}
+	return info.Name
+}
+
+// targetWorkload is how much work the operation does on the relation. Relations created by the migration are empty.
+func targetWorkload(info pgcatalog.RelationInfo, pin grade.Pin, op pgcontract.OpKind, thresholds grade.Thresholds) (pgcontract.Workload, bool) {
+	measure := grade.MeasureOf(op)
+	switch {
+	case measure == grade.MeasureUngraded:
+		return pgcontract.WorkloadNone, false
+	case measure == grade.MeasureNone:
+		return pgcontract.WorkloadNone, true
+	case pin.Workload != nil:
+		return *pin.Workload, true
+	case info.Origin == pgcatalog.OriginCreated:
+		return pgcontract.WorkloadNone, true
+	}
+
+	value := info.ProdRows
+	bounds := thresholds.Rows
+	if measure == grade.MeasureBytes {
+		value, bounds = info.ProdBytes, thresholds.Bytes
+	}
+	if value < 0 {
+		return pgcontract.WorkloadNone, false
+	}
+	return bounds.Workload(value), true
+}
+
+// targetTraffic is how busy the relation is for the activity the lock blocks. Relations created by the migration are cold.
+func targetTraffic(state *pgcatalog.State, info pgcatalog.RelationInfo, pin grade.Pin, lock pgcontract.Lock, thresholds grade.Thresholds) (pgcontract.Traffic, bool) {
+	if pin.Traffic != nil {
+		return *pin.Traffic, true
+	}
+	if info.Origin == pgcatalog.OriginCreated {
+		return pgcontract.TrafficCold, true
+	}
+	activity, ok := state.ProdActivity(info.Name)
+	if !ok {
+		return pgcontract.TrafficCold, false
+	}
+
+	traffic := pgcontract.TrafficCold
+	if lock.IsReadBlocking() {
+		traffic = pgcontract.MaxTraffic(traffic, thresholds.Reads.Traffic(activity.ReadsPerSecond))
+	}
+	if lock.IsWriteBlocking() {
+		traffic = pgcontract.MaxTraffic(traffic, thresholds.Writes.Traffic(activity.WritesPerSecond))
+	}
+	return traffic, true
 }

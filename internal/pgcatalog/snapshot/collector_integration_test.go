@@ -181,6 +181,7 @@ func collectAndVerify(t *testing.T, db *sql.DB) {
 		assert.NotEmpty(t, preview.Header.SearchPath)
 		assert.NotEmpty(t, preview.Header.TimeZone)
 		assert.False(t, preview.Header.FromReplica)
+		assert.Positive(t, preview.Header.StatsWindowSeconds)
 	})
 
 	t.Run("routing", func(t *testing.T) {

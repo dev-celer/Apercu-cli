@@ -21,8 +21,8 @@ type Catalog struct {
 	byName map[helper.FullRelationName]snapshot.Relation
 	byOID  map[snapshot.OID]snapshot.Relation
 
-	previewSizes map[snapshot.OID]int64            // Relation size in bytes on the preview database.
-	prodSizes    map[helper.FullRelationName]int64 // Relation size in bytes on the production database.
+	previewSizes map[snapshot.OID]int64                // Relation size in bytes on the preview database.
+	prodUsages   map[helper.FullRelationName]prodUsage // Relation size and activity on the production database.
 
 	relations  relationIndex
 	types      typeIndex
@@ -66,7 +66,7 @@ func NewCatalog(opts CatalogOptions) (*Catalog, error) {
 		extensions:   map[string]snapshot.Extension{},
 		tableStats:   map[helper.FullRelationName]snapshot.TableStat{},
 		previewSizes: make(map[snapshot.OID]int64, len(opts.Pre.Relations)),
-		prodSizes:    map[helper.FullRelationName]int64{},
+		prodUsages:   map[helper.FullRelationName]prodUsage{},
 	}
 
 	for _, rel := range opts.Pre.Relations {
@@ -90,16 +90,16 @@ func NewCatalog(opts CatalogOptions) (*Catalog, error) {
 	c.types.build(opts.Pre)
 	c.names.build(opts.Pre, opts.Post)
 
-	rawProdSize := map[helper.FullRelationName]int64{}
+	rawProdUsage := map[helper.FullRelationName]prodUsage{}
 	if opts.Prod != nil {
 		for _, stat := range opts.Prod.TableStats {
 			name := helper.FullRelationName{Schema: stat.Namespace, Table: stat.Name}
 			c.tableStats[name] = stat
-			rawProdSize[name] = stat.TotalBytes
+			rawProdUsage[name] = usageOf(stat)
 		}
 	}
 
-	c.buildSize(rawProdSize)
+	c.buildSize(rawProdUsage)
 
 	return c, nil
 }
@@ -129,9 +129,9 @@ func (o Origin) String() string {
 
 // existing is a snapshot relation under the name it currently goes by. Its sizes are keyed by its snapshot name.
 func (c *Catalog) existing(name helper.FullRelationName, rel snapshot.Relation) RelationInfo {
-	prodBytes := int64(-1)
-	if size, ok := c.prodSizes[rel.RelationName()]; ok {
-		prodBytes = size
+	prodBytes, prodRows := int64(-1), int64(-1)
+	if usage, ok := c.prodUsages[rel.RelationName()]; ok {
+		prodBytes, prodRows = usage.bytes, usage.rows
 	}
 	return RelationInfo{
 		Name:         name,
@@ -139,20 +139,47 @@ func (c *Catalog) existing(name helper.FullRelationName, rel snapshot.Relation) 
 		Origin:       OriginExisting,
 		PreviewBytes: c.previewSizes[rel.OID],
 		ProdBytes:    prodBytes,
+		ProdRows:     prodRows,
 		key:          KeyFromOID(rel.OID),
 	}
 }
 
-// buildSize will build the previewSizes map and, if available, the prodSizes map.
-func (c *Catalog) buildSize(rawProdSize map[helper.FullRelationName]int64) {
+// prodUsage is what production reports for a relation, summed over the leaves of a partitioned parent.
+type prodUsage struct {
+	bytes  int64 // Total relation size: heap, indexes and TOAST.
+	rows   int64 // Live tuples.
+	reads  int64 // Sequential and index scans since the stats window opened.
+	writes int64 // Inserted, updated and deleted tuples since the stats window opened.
+}
+
+func usageOf(stat snapshot.TableStat) prodUsage {
+	return prodUsage{
+		bytes:  stat.TotalBytes,
+		rows:   stat.LiveTup,
+		reads:  stat.SeqScan + stat.IdxScan,
+		writes: stat.TupIns + stat.TupUpd + stat.TupDel,
+	}
+}
+
+func (u prodUsage) add(other prodUsage) prodUsage {
+	return prodUsage{
+		bytes:  u.bytes + other.bytes,
+		rows:   u.rows + other.rows,
+		reads:  u.reads + other.reads,
+		writes: u.writes + other.writes,
+	}
+}
+
+// buildSize will build the previewSizes map and, if available, the prodUsages map.
+func (c *Catalog) buildSize(rawProdUsage map[helper.FullRelationName]prodUsage) {
 	for oid, rel := range c.byOID {
 		c.previewSizes[oid] = c.previewSizeOf(rel)
 	}
 
-	if len(rawProdSize) > 0 {
+	if len(rawProdUsage) > 0 {
 		for _, rel := range c.byOID {
-			if size, known := c.prodSizeOf(rel, rawProdSize); known {
-				c.prodSizes[rel.RelationName()] = size
+			if usage, known := c.prodUsageOf(rel, rawProdUsage); known {
+				c.prodUsages[rel.RelationName()] = usage
 			}
 		}
 	}
@@ -181,22 +208,22 @@ func storageBytes(rel snapshot.Relation) int64 {
 	return rel.HeapBytes
 }
 
-// prodSizeOf is the size production reports for the same relation.
-func (c *Catalog) prodSizeOf(rel snapshot.Relation, rawProdSize map[helper.FullRelationName]int64) (int64, bool) {
+// prodUsageOf is the size and activity production reports for the same relation.
+func (c *Catalog) prodUsageOf(rel snapshot.Relation, rawProdUsage map[helper.FullRelationName]prodUsage) (prodUsage, bool) {
 	if !pgcontract.RelationKindFromRelkind(rel.Kind).IsPartitioned() {
-		size, ok := rawProdSize[rel.RelationName()]
-		return size, ok
+		usage, ok := rawProdUsage[rel.RelationName()]
+		return usage, ok
 	}
 
-	var total int64
+	var total prodUsage
 	var known bool
 	for _, leaf := range c.relations.partitionDescendants(KeyFromOID(rel.OID)) {
 		child, ok := c.byOID[leaf.oid]
 		if !ok {
 			continue
 		}
-		if size, found := rawProdSize[child.RelationName()]; found {
-			total += size
+		if usage, found := rawProdUsage[child.RelationName()]; found {
+			total = total.add(usage)
 			known = true
 		}
 	}
@@ -276,4 +303,27 @@ func (c *Catalog) Heat(name helper.FullRelationName) (snapshot.TableStat, bool) 
 // HasProdActivity reports whether production activity can be relied on for severity grading.
 func (c *Catalog) HasProdActivity() bool {
 	return c.prod != nil && !c.prod.Header.FromReplica && len(c.tableStats) > 0
+}
+
+// Activity is how busy a relation is on production, averaged over the statistics window.
+type Activity struct {
+	ReadsPerSecond  float64 // Sequential and index scans.
+	WritesPerSecond float64 // Inserted, updated and deleted tuples.
+}
+
+// Activity is the production activity of a snapshot relation, summed over the leaves of a partitioned parent.
+// It is keyed by the snapshot name, false when production activity is unreliable or the window is unknown.
+func (c *Catalog) Activity(rel snapshot.Relation) (Activity, bool) {
+	if !c.HasProdActivity() || c.prod.Header.StatsWindowSeconds <= 0 {
+		return Activity{}, false
+	}
+	usage, ok := c.prodUsages[rel.RelationName()]
+	if !ok {
+		return Activity{}, false
+	}
+	window := c.prod.Header.StatsWindowSeconds
+	return Activity{
+		ReadsPerSecond:  float64(usage.reads) / window,
+		WritesPerSecond: float64(usage.writes) / window,
+	}, true
 }

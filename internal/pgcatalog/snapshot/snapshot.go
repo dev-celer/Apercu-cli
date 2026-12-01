@@ -85,6 +85,9 @@ type Header struct {
 	FromReplica bool `json:"from_replica"`
 	// DefaultTablespace is the default tablespace, OID link to Tablespace
 	DefaultTablespace OID `json:"default_tablespace"`
+	// StatsWindowSeconds is how long the activity statistics (S-17) have been accumulating, since the last stats
+	// reset or the server start. 0 when unknown.
+	StatsWindowSeconds float64 `json:"stats_window_seconds,omitempty"`
 }
 
 // Schema is S-01.

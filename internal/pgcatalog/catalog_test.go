@@ -858,6 +858,49 @@ func TestTableHeatWithoutProduction(t *testing.T) {
 	assert.False(t, catalog.HasProdActivity())
 	_, ok := catalog.Heat(name("users"))
 	assert.False(t, ok)
+	_, ok = catalog.ProdActivity(name("users"))
+	assert.False(t, ok)
+}
+
+func TestProdRowsAndActivity(t *testing.T) {
+	t.Parallel()
+
+	prod := loadFixture(t, 17, snapshot.SourceProd)
+	prod.Header.StatsWindowSeconds = 100
+	for i := range prod.TableStats {
+		stat := &prod.TableStats[i]
+		stat.SeqScan, stat.IdxScan = 300, 700
+		stat.TupIns, stat.TupUpd, stat.TupDel = 50, 30, 20
+	}
+	catalog, err := buildState(CatalogOptions{Pre: loadFixture(t, 17, snapshot.SourcePreview), Prod: prod})
+	require.NoError(t, err)
+
+	users := catalog.Resolve(name("users"), nil)
+	assert.EqualValues(t, 500, users.ProdRows)
+	activity, ok := catalog.ProdActivity(name("users"))
+	require.True(t, ok)
+	assert.InDelta(t, 10.0, activity.ReadsPerSecond, 1e-9)
+	assert.InDelta(t, 1.0, activity.WritesPerSecond, 1e-9)
+
+	// A partitioned parent sums its leaves: events_2025 and events_default.
+	events := catalog.Resolve(name("events"), nil)
+	assert.EqualValues(t, 200, events.ProdRows)
+	activity, ok = catalog.ProdActivity(name("events"))
+	require.True(t, ok)
+	assert.InDelta(t, 20.0, activity.ReadsPerSecond, 1e-9)
+	assert.InDelta(t, 2.0, activity.WritesPerSecond, 1e-9)
+
+	// Without a statistics window the counters can't be turned into rates, the sizes are still known.
+	prod.Header.StatsWindowSeconds = 0
+	windowless, err := buildState(CatalogOptions{Pre: loadFixture(t, 17, snapshot.SourcePreview), Prod: prod})
+	require.NoError(t, err)
+	assert.EqualValues(t, 500, windowless.Resolve(name("users"), nil).ProdRows)
+	_, ok = windowless.ProdActivity(name("users"))
+	assert.False(t, ok)
+
+	// Unknown on production is -1, not empty.
+	assert.EqualValues(t, -1, catalog.Resolve(name("orders_open_idx"), nil).ProdRows)
+	assert.EqualValues(t, -1, catalog.Resolve(name("nowhere"), nil).ProdRows)
 }
 
 func TestRelationContract(t *testing.T) {

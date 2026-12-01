@@ -59,6 +59,7 @@ type Database struct {
 	Migration     *DatabaseMigration     `yaml:"migration,omitempty"`
 	Seed          []DatabaseSeed         `yaml:"seed,omitempty"`
 	ExplainQuery  DatabaseExplainQuery   `yaml:"explain_query,omitempty"`
+	Grading       *DatabaseGrading       `yaml:"grading,omitempty"`
 }
 
 type DatabaseSource struct {

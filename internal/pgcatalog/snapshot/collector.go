@@ -140,14 +140,17 @@ SELECT current_setting('server_version_num')::int AS server_version_num,
        current_database(), current_user, current_setting('search_path') AS search_path,
        current_setting('TimeZone') AS timezone,
        pg_is_in_recovery() AS from_replica,
-       (SELECT d.dattablespace FROM pg_database d WHERE d.datname = current_database()) AS default_tablespace`
+       (SELECT d.dattablespace FROM pg_database d WHERE d.datname = current_database()) AS default_tablespace,
+       EXTRACT(EPOCH FROM now() - COALESCE(
+           (SELECT d.stats_reset FROM pg_stat_database d WHERE d.datname = current_database()),
+           pg_postmaster_start_time()))::float8 AS stats_window_seconds`
 
 // collectHeader is S-00.
 func collectHeader(ctx context.Context, tx *sql.Tx, snapshot *Snapshot) error {
 	h := Header{}
 	err := tx.QueryRowContext(ctx, headerQuery).Scan(
 		&h.ServerVersionNum, &h.Database, &h.User, &h.SearchPath, &h.TimeZone, &h.FromReplica,
-		&h.DefaultTablespace,
+		&h.DefaultTablespace, &h.StatsWindowSeconds,
 	)
 	if err != nil {
 		return fmt.Errorf("Failed to collect snapshot item S-00: %v", err)

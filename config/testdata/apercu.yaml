@@ -28,3 +28,12 @@ databases:
       disable_auto_queries_fetch: true
       queries:
         - "./queries/test-queries.sql"
+    grading:
+      workload:
+        rows: { small: 50000 }
+        bytes: { small: 512MiB, large: 20GiB }
+      traffic:
+        writes_per_second: { warm: 0.5, hot: 50 }
+      relations:
+        public.events: { traffic: hot }
+        public.archive: { traffic: cold, workload: small }

@@ -47,6 +47,9 @@ type RelationInfo struct {
 	// ProdBytes represent the relation size in bytes, or, for partitioned parent the sum of it children size.
 	// This is taken on the production database, -1 if unavailable.
 	ProdBytes int64
+	// ProdRows represent the relation live tuples, or, for partitioned parent the sum of it children rows.
+	// This is taken on the production database, -1 if unavailable.
+	ProdRows int64
 
 	key RelationKey
 }

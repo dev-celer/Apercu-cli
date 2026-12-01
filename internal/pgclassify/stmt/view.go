@@ -89,7 +89,7 @@ func (s View) InfoOf(rel snapshot.Relation) pgcatalog.RelationInfo {
 	if info, ok := s.State.RelationByKey(pgcatalog.KeyFromOID(rel.OID)); ok {
 		return info
 	}
-	return pgcatalog.RelationInfo{Name: rel.RelationName(), ProdBytes: -1}
+	return pgcatalog.RelationInfo{Name: rel.RelationName(), ProdBytes: -1, ProdRows: -1}
 }
 
 // RelationByOID is a relation the catalog knows by OID, in the shape a touch carries.

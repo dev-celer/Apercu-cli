@@ -65,6 +65,35 @@ func CatalogOn(t *testing.T, version pgcontract.Version) *pgcatalog.Catalog {
 	return catalog
 }
 
+// ProdCatalog is the committed pg17 preview with the committed production snapshot, which tune edits before the
+// catalog is built. The statistics window is set to one second so the S-17 counters read as rates per second.
+func ProdCatalog(t *testing.T, tune func(prod *snapshot.Snapshot)) *pgcatalog.Catalog {
+	t.Helper()
+
+	prod, err := snapshot.LoadJSON(filepath.Join(testdata(), "snapshot_pg17_prod.json.gz"))
+	require.NoError(t, err)
+	prod.Header.StatsWindowSeconds = 1
+	if tune != nil {
+		tune(prod)
+	}
+	catalog, err := pgcatalog.NewCatalog(pgcatalog.CatalogOptions{Pre: Preview(t, pgcontract.Version17), Prod: prod})
+	require.NoError(t, err)
+	return catalog
+}
+
+// TableStat is the production statistics of a table in a snapshot, to be tuned in place.
+func TableStat(t *testing.T, prod *snapshot.Snapshot, table string) *snapshot.TableStat {
+	t.Helper()
+
+	for i := range prod.TableStats {
+		if prod.TableStats[i].Name == table {
+			return &prod.TableStats[i]
+		}
+	}
+	require.Failf(t, "missing table stats", "the production snapshot has no statistics for %s", table)
+	return nil
+}
+
 // NullableKeyCatalog adds to the fixture a range-partitioned readings whose key at can hold NULL, a list- and a
 // hash-partitioned parent alike, and tables waiting to be attached, each with its own way of proving or not proving
 // the bound. The fixture's own parents all have a NOT NULL key, where the partition has to be NOT NULL too.

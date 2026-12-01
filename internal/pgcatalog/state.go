@@ -63,7 +63,7 @@ func (s *State) lookup(name helper.FullRelationName) RelationInfo {
 // unresolved counts a name nothing holds as unresolved and returns the relation it would be.
 func (s *State) unresolved(name helper.FullRelationName) RelationInfo {
 	s.overlay.Unresolved[name] = struct{}{}
-	return RelationInfo{Name: name, ProdBytes: -1}
+	return RelationInfo{Name: name, ProdBytes: -1, ProdRows: -1}
 }
 
 // find lookup qualified relation name in the catalog and the shadow overlay to return it's current state.
@@ -94,6 +94,7 @@ func (s *State) created(key CreatedKey) RelationInfo {
 		Relation:  snapshot.Relation{Namespace: rel.Name.Schema, Name: rel.Name.Table, Kind: rel.Kind},
 		Origin:    OriginCreated,
 		ProdBytes: -1,
+		ProdRows:  -1,
 		key:       KeyFromCreatedKey(key),
 	}
 }
@@ -1068,6 +1069,19 @@ func (s *State) Heat(name helper.FullRelationName) (snapshot.TableStat, bool) {
 	return s.catalog.Heat(name)
 }
 func (s *State) HasProdActivity() bool { return s.catalog.HasProdActivity() }
+
+// Find is the current state of a qualified relation name, without counting it as unresolved when nothing holds it.
+func (s *State) Find(name helper.FullRelationName) (RelationInfo, bool) { return s.find(name) }
+
+// ProdActivity is the production activity of the relation going by this name, following the migration renames.
+// Relations created by the migration have none.
+func (s *State) ProdActivity(name helper.FullRelationName) (Activity, bool) {
+	info, ok := s.find(name)
+	if !ok || info.Origin != OriginExisting {
+		return Activity{}, false
+	}
+	return s.catalog.Activity(info.Relation)
+}
 func (s *State) Extension(name string) (snapshot.Extension, bool) {
 	return s.catalog.Extension(name)
 }
