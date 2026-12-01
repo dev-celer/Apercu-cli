@@ -17,12 +17,13 @@ type StatementAnalysis struct {
 	// InTransaction mark the statement in an explicit transaction
 	InTransaction bool `json:"in_transaction" yaml:"in_transaction"`
 	// Cycle is the protocol cycle the statement ran under.
-	Cycle       int                         `json:"cycle" yaml:"cycle"`
-	Command     Command                     `json:"command" yaml:"command"`
-	Subcommands []string                    `json:"subcommands,omitempty" yaml:"subcommands,omitempty"`
-	Findings    []Finding                   `json:"findings,omitempty" yaml:"findings,omitempty"`
-	Warnings    []warning_interface.Warning `json:"warnings,omitempty" yaml:"warnings,omitempty"`
-	Errors      []Error                     `json:"errors,omitempty" yaml:"errors,omitempty"`
+	Cycle       int       `json:"cycle" yaml:"cycle"`
+	Command     Command   `json:"command" yaml:"command"`
+	Subcommands []string  `json:"subcommands,omitempty" yaml:"subcommands,omitempty"`
+	Findings    []Finding `json:"findings,omitempty" yaml:"findings,omitempty"`
+	// Warnings are the findings converted for the warning store, which is where they are serialized.
+	Warnings []warning_interface.Warning `json:"-" yaml:"-"`
+	Errors   []Error                     `json:"errors,omitempty" yaml:"errors,omitempty"`
 }
 
 // MaxLock is the strongest lock the statement takes on any relation. A statement

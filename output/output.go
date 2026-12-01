@@ -5,6 +5,7 @@ import (
 	formathelper "apercu-cli/helper/format"
 	metricshelper "apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning"
+	"apercu-cli/internal/pgcontract"
 	"bytes"
 	"fmt"
 	"strconv"
@@ -57,6 +58,7 @@ type OutputDatabaseMetrics struct {
 	RewrittenTable []helper.FullRelationName               `yaml:"rewritten_table,omitempty" json:"rewritten_table,omitempty"`
 	Explains       map[string][]OutputDatabaseExplainQuery `yaml:"explains,omitempty" json:"explains,omitempty"`
 	Storage        OutputDatabaseStorageMetrics            `yaml:"storage" json:"storage"`
+	Analysis       *pgcontract.MigrationAnalysis           `yaml:"analysis,omitempty" json:"analysis,omitempty"`
 }
 
 func NewOutputDatabaseMetrics() *OutputDatabaseMetrics {
@@ -254,6 +256,10 @@ var templateFuncs = template.FuncMap{
 		}
 		return regression
 	},
+	"analysis_errors":   analysisErrors,
+	"analysis_notes":    analysisNotes,
+	"analysis_locks":    analysisLocks,
+	"analysis_versions": analysisVersions,
 	"get_seeding_resume": func(s OutputDatabaseSeeding) string {
 		return fmt.Sprintf("%d succeeded - %d failed", s.SuccessCount, s.FailedCount)
 	},
@@ -273,8 +279,24 @@ var markdownTmpl = template.Must(template.New("markdown").Funcs(templateFuncs).P
 > **{{size_pretty $.Migration.Metrics.Storage.WALDelta}} WAL generated**
 >
 > **{{size_pretty (sub $.Migration.Metrics.Storage.FinalSize $.Migration.Metrics.Storage.InitialSize)}} database size increase**
+{{- with analysis_versions $.Migration.Metrics.Analysis }}
+>
+> **Runs on {{.}}**
 {{- end }}
 {{- end }}
+{{- end }}
+{{- if and $.Migration $.Migration.Metrics }}
+{{- with analysis_errors $.Migration.Metrics.Analysis }}
+
+**❌ Statement errors**
+
+|Code|Description|Statement|
+|---|---|---|
+{{- range .}}
+|{{.Code}}|{{.Message}}|` + "`{{.SQL}}`" + `|
+{{- end}}
+{{- end}}
+{{- end}}
 {{- if has_warnings .Warnings}}
 
 |Severity|Code|Description|
@@ -310,6 +332,32 @@ var markdownTmpl = template.Must(template.New("markdown").Funcs(templateFuncs).P
 </details>
 {{- end}}
 {{- if and $.Migration $.Migration.Metrics }}
+{{- with analysis_notes $.Migration.Metrics.Analysis }}
+
+<details>
+<summary><b>ℹ️ Notes</b><sub>{{len .}} finding(s) not graded as warnings</sub></summary>
+
+|Code|Description|Relations|
+|---|---|---|
+{{- range .}}
+|{{.Code}}|{{.Message}}|{{.Targets}}|
+{{- end}}
+
+</details>
+{{- end}}
+{{- with analysis_locks $.Migration.Metrics.Analysis }}
+
+<details>
+<summary><b>🔒 Locks</b><sub>{{len .}} lock(s) taken</sub></summary>
+
+|#|Command|Relation|Lock|Held for|
+|--:|---|---|---|---|
+{{- range .}}
+|{{.Statement}}|{{.Command}}|{{.Relation}}|{{.Lock}}|{{.HeldFor}}|
+{{- end}}
+
+</details>
+{{- end}}
 {{- if gt (len $.Migration.Metrics.SchemaDiff) 0}}
 
 <details>

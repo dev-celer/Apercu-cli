@@ -7,6 +7,7 @@ import (
 	"apercu-cli/helper/warning"
 	"apercu-cli/internal/pgclassify/classifytest"
 	"apercu-cli/internal/pgcontract"
+	"apercu-cli/output"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -58,6 +59,14 @@ func TestClassifierEngine_WarnsOnBlockingStatements(t *testing.T) {
 	require.Len(t, engine.Analysis.Statements, 2)
 	assert.NotEmpty(t, engine.Analysis.Statements[0].Warnings, "a blocking index build on a hot table must warn")
 	assert.Empty(t, engine.Analysis.Statements[1].Warnings, "a table created by the migration is never graded above Info")
+
+	metrics := output.NewOutputDatabaseMetrics()
+	require.NoError(t, engine.StoreMetricsToOutput(metrics))
+	require.NotNil(t, metrics.Analysis)
+	assert.Equal(t, pgcontract.Exactly(17), metrics.Analysis.Versions, "production pins the version")
+	serialized, err := json.Marshal(metrics)
+	require.NoError(t, err)
+	assert.Contains(t, string(serialized), `"raw_sql":"CREATE INDEX orders_total_idx ON public.orders (total)"`)
 
 	require.NotEmpty(t, store.GetWarnings())
 	for _, w := range store.GetWarnings() {

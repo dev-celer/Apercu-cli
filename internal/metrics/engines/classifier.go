@@ -106,5 +106,6 @@ func (e *ClassifierEngine) CollectPostMigrationMetrics() error {
 }
 
 func (e *ClassifierEngine) StoreMetricsToOutput(metrics *output.OutputDatabaseMetrics) error {
+	metrics.Analysis = &e.Analysis
 	return nil
 }
