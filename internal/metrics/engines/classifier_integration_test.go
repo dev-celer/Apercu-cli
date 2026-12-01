@@ -1,0 +1,76 @@
+//go:build integration
+
+package engines
+
+import (
+	"apercu-cli/config"
+	"apercu-cli/helper/warning"
+	"apercu-cli/internal/pgclassify/classifytest"
+	"apercu-cli/internal/pgcontract"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// proxyLogs renders the statements as the proxy logs them, one cycle per statement.
+func proxyLogs(t *testing.T, statements ...string) string {
+	t.Helper()
+	var logs strings.Builder
+	for i, statement := range statements {
+		line, err := json.Marshal(pgcontract.QueryEvent{SQL: statement, Cycle: i + 1})
+		require.NoError(t, err)
+		logs.Write(line)
+		logs.WriteString("\n")
+	}
+	return logs.String()
+}
+
+// The engine captures the database before the migration and turns the graded findings into warnings.
+func TestClassifierEngine_WarnsOnBlockingStatements(t *testing.T) {
+	db := classifytest.StartPostgres(t, 17)
+	_, err := db.Exec(`CREATE TABLE public.orders (id bigint PRIMARY KEY, total int)`)
+	require.NoError(t, err)
+
+	large, hot := pgcontract.WorkloadLarge, pgcontract.TrafficHot
+	dbConfig := &config.Database{Grading: &config.DatabaseGrading{
+		Relations: map[string]config.GradingRelationPin{"public.orders": {Workload: &large, Traffic: &hot}},
+	}}
+	store := warning.NewWarningStore()
+	engine, err := NewClassifierEngine(db, db, dbConfig, store)
+	require.NoError(t, err)
+
+	require.NoError(t, engine.CollectPreMigrationMetrics())
+
+	migration := []string{
+		"CREATE INDEX orders_total_idx ON public.orders (total)",
+		"CREATE TABLE public.audit (id bigint)",
+	}
+	for _, statement := range migration {
+		_, err := db.Exec(statement)
+		require.NoError(t, err)
+	}
+	engine.SendPgProxyLogs(proxyLogs(t, migration...) + "not a json line\n")
+	require.NoError(t, engine.CollectPostMigrationMetrics())
+
+	require.Len(t, engine.Analysis.Statements, 2)
+	assert.NotEmpty(t, engine.Analysis.Statements[0].Warnings, "a blocking index build on a hot table must warn")
+	assert.Empty(t, engine.Analysis.Statements[1].Warnings, "a table created by the migration is never graded above Info")
+
+	require.NotEmpty(t, store.GetWarnings())
+	for _, w := range store.GetWarnings() {
+		assert.IsType(t, &warning.FindingWarning{}, w)
+		assert.True(t, strings.HasSuffix(w.GetFullCode(), ".public.orders"), "unexpected warning %s", w.GetFullCode())
+	}
+}
+
+func TestClassifierEngine_RejectsInvalidGrading(t *testing.T) {
+	small, large := int64(10), int64(5)
+	dbConfig := &config.Database{Grading: &config.DatabaseGrading{
+		Workload: config.GradingWorkload{Rows: config.GradingBounds[int64]{Small: &small, Large: &large}},
+	}}
+	_, err := NewClassifierEngine(nil, nil, dbConfig, warning.NewWarningStore())
+	assert.Error(t, err)
+}

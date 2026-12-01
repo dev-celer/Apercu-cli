@@ -153,32 +153,7 @@ func (s *WarningStore) GetWarningsRaw() []Warning {
 }
 
 func (s *WarningStore) GetWarnings() []Warning {
-	w := s.Warnings
-	w = collapseLockTimeoutWarnings(w)
-	return w
-}
-
-func collapseLockTimeoutWarnings(warnings []Warning) []Warning {
-	var filteredWarnings []Warning
-	var lockWarnings []*LockTimeout
-	for _, w := range warnings {
-		x, ok := w.(*LockTimeout)
-		if !ok {
-			filteredWarnings = append(filteredWarnings, w)
-			continue
-		}
-		lockWarnings = append(lockWarnings, x)
-	}
-
-	if len(lockWarnings) == 0 {
-		return filteredWarnings
-	}
-	if len(lockWarnings) == 1 {
-		// If a single lock warning is found, don't collapse it
-		return append(filteredWarnings, lockWarnings[0])
-	}
-
-	return append(filteredWarnings, NewLockTimeoutCollapsed(lockWarnings...))
+	return s.Warnings
 }
 
 // ReconcileWarningsWithState will read previous warnings, ignored warnings from state.

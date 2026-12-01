@@ -55,14 +55,6 @@ func TestConverterRoundTrip(t *testing.T) {
 		},
 	}
 
-	lockWarnings := NewLockWarnings(&pgcontract.QueryEventAnalysis{
-		Event:          &pgcontract.QueryEvent{SQL: "CREATE INDEX idx_orders_id ON public.orders (id)"},
-		Type:           metricshelper.EventOperationTypeScanUnderLock,
-		AffectedTables: []helper.FullRelationName{{Schema: "public", Table: "orders"}},
-		Lock:           metricshelper.QueryLockShare,
-	}, CodeCreateIndexWithoutConcurrently, &prodMetrics)
-	require.Len(t, lockWarnings, 1, "test setup: expected one lock warning")
-
 	cases := []struct {
 		name string
 		w    Warning
@@ -87,7 +79,6 @@ func TestConverterRoundTrip(t *testing.T) {
 				&metricshelper.TableMetrics{RowCount: 1000, TableSize: 5 * 1024 * 1024 * 1024},
 			),
 		},
-		{"lock_create_index_without_concurrently", lockWarnings[0]},
 		{"finding_warning", NewFindingWarnings(newTestFinding(pgcontract.LevelMedium, findingOrders), "ALTER TABLE public.orders ...")[0]},
 	}
 
@@ -163,75 +154,6 @@ func TestConvertStatesToWarnings_UnknownCodeSkipped(t *testing.T) {
 	got := store.PopulateRawStateWarnings(nil)
 	require.Len(t, got, 1)
 	assert.Equal(t, CodeStateFileFailedToRead, got[0].GetCode())
-}
-
-// newTestLockWarning builds a lock warning on public.orders for the given metrics.
-func newTestLockWarning(t *testing.T, prodMetrics *metricshelper.DatabaseMetrics) *LockWarning {
-	t.Helper()
-
-	w := NewLockWarnings(&pgcontract.QueryEventAnalysis{
-		Event:          &pgcontract.QueryEvent{SQL: "CREATE INDEX idx_orders_id ON public.orders (id)"},
-		Type:           metricshelper.EventOperationTypeScanUnderLock,
-		AffectedTables: []helper.FullRelationName{{Schema: "public", Table: "orders"}},
-		Lock:           metricshelper.QueryLockShare,
-	}, CodeCreateIndexWithoutConcurrently, prodMetrics)
-	require.Len(t, w, 1)
-	return w[0]
-}
-
-// A lock warning carries no metrics in its state, they are read back from the run
-// that reconstructs it.
-func TestLockWarningConverter_UsesCurrentProdMetrics(t *testing.T) {
-	t.Parallel()
-
-	table := helper.FullRelationName{Schema: "public", Table: "orders"}
-	previousRun := metricshelper.DatabaseMetrics{
-		ServerVersion: 15,
-		TablesMetrics: map[helper.FullRelationName]metricshelper.TableMetrics{
-			table: {RowCount: 10, TableSize: 1024},
-		},
-	}
-	currentRun := metricshelper.DatabaseMetrics{
-		ServerVersion: 17,
-		TablesMetrics: map[helper.FullRelationName]metricshelper.TableMetrics{
-			table: {RowCount: 5000, TableSize: 5 * 1024 * 1024 * 1024, WriteActivity: metricshelper.TableActivityHot},
-		},
-	}
-
-	got := roundTrip(t, newTestLockWarning(t, &previousRun), &currentRun)
-
-	lock, ok := got.(*LockWarning)
-	require.True(t, ok, "expected a *LockWarning")
-	assert.Equal(t, currentRun.TablesMetrics[table], lock.tableStats, "table stats must come from the current run")
-	assert.Equal(t, currentRun.ServerVersion, lock.pgVersion, "server version must come from the current run")
-	assert.Equal(t, table, lock.table)
-	assert.Equal(t, CodeCreateIndexWithoutConcurrently, lock.GetCode())
-	assert.NotEmpty(t, lock.remediation, "remediation must be restored from the code")
-}
-
-// If the table is gone from the prod database the warning no longer applies, it must
-// be dropped rather than rebuilt with empty metrics.
-func TestLockWarningConverter_TableMissingFromProd(t *testing.T) {
-	t.Parallel()
-
-	prodMetrics := metricshelper.DatabaseMetrics{
-		ServerVersion: 17,
-		TablesMetrics: map[helper.FullRelationName]metricshelper.TableMetrics{
-			{Schema: "public", Table: "orders"}: {RowCount: 5000, TableSize: 5 * 1024 * 1024 * 1024},
-		},
-	}
-	w := newTestLockWarning(t, &prodMetrics)
-
-	store := WarningStore{
-		Warnings: make([]Warning, 0),
-		rawStateWarnings: map[string]json.RawMessage{
-			w.GetFullCode(): mustState(t, w),
-		},
-	}
-
-	// The table is not part of the prod database anymore
-	got := store.PopulateRawStateWarnings(&metricshelper.DatabaseMetrics{ServerVersion: 17})
-	assert.Empty(t, got, "a lock warning on a table missing from prod must be dropped")
 }
 
 func TestWarningStore_AddDedup(t *testing.T) {
@@ -365,107 +287,6 @@ func TestReconcile_IgnoredIdempotentFilteredOut(t *testing.T) {
 	assert.Empty(t, store.GetWarningsRaw(), "ignored idempotent warning must be filtered out")
 	_, ok := dbState.LastWarnings[w.GetFullCode()]
 	assert.False(t, ok, "ignored warning must not be persisted")
-}
-
-func TestCollapseLockTimeoutWarnings(t *testing.T) {
-	t.Parallel()
-
-	q := &helper.QueryWithAffectedTables{
-		Query:          "SQL",
-		AffectedTables: make([]helper.FullRelationName, 0),
-	}
-	lockOrders := NewLockTimeoutWarning(helper.FullRelationName{Schema: "public", Table: "orders"}, q)
-	lockUsers := NewLockTimeoutWarning(helper.FullRelationName{Schema: "public", Table: "users"}, q)
-	stateFile := NewStateFileWarning("/tmp/x")
-	wal := NewWALSizeWarning(2*1024*1024*1024, 1024*1024*1024)
-
-	cases := []struct {
-		name             string
-		in               []Warning
-		wantOther        []Warning
-		wantCollapsed    bool
-		wantTablesInLock int
-	}{
-		{
-			name: "empty",
-		},
-		{
-			name:      "no lock timeout warning",
-			in:        []Warning{stateFile, wal},
-			wantOther: []Warning{stateFile, wal},
-		},
-		{
-			name:          "single lock timeout warning is not collapsed",
-			in:            []Warning{lockOrders},
-			wantCollapsed: false,
-			wantOther:     []Warning{lockOrders},
-		},
-		{
-			name:             "several lock timeout warnings collapse into one",
-			in:               []Warning{lockOrders, lockUsers},
-			wantCollapsed:    true,
-			wantTablesInLock: 2,
-		},
-		{
-			name:             "mixed warnings keep the others and collapse the locks",
-			in:               []Warning{stateFile, lockOrders, wal, lockUsers},
-			wantOther:        []Warning{stateFile, wal},
-			wantCollapsed:    true,
-			wantTablesInLock: 2,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := collapseLockTimeoutWarnings(tc.in)
-
-			var others []Warning
-			var collapsed []*LockTimeoutCollapsed
-			for _, w := range got {
-				require.NotNil(t, w, "collapse must never emit a nil warning")
-				if c, ok := w.(*LockTimeoutCollapsed); ok {
-					collapsed = append(collapsed, c)
-					continue
-				}
-				others = append(others, w)
-			}
-
-			assert.Equal(t, tc.wantOther, others, "non lock warnings must be preserved in order")
-
-			if !tc.wantCollapsed {
-				assert.Empty(t, collapsed, "no collapsed warning expected when there is no lock timeout warning")
-				return
-			}
-
-			require.Len(t, collapsed, 1, "lock timeout warnings must collapse into exactly one warning")
-			assert.Len(t, collapsed[0].tables, tc.wantTablesInLock)
-
-			// The collapsed warning must be usable: rendering it is what the
-			// markdown template does, and a nil entry would panic there.
-			assert.NotEmpty(t, collapsed[0].GetText())
-			assert.Equal(t, string(CodeLockTimeoutNotSet), collapsed[0].GetFullCode())
-		})
-	}
-}
-
-func TestGetWarnings_CollapsesLockTimeouts(t *testing.T) {
-	t.Parallel()
-
-	q := &helper.QueryWithAffectedTables{
-		Query:          "SQL",
-		AffectedTables: make([]helper.FullRelationName, 0),
-	}
-	store := NewWarningStore()
-	store.AddWarning(NewStateFileWarning("/tmp/x"))
-	store.AddWarning(NewLockTimeoutWarning(helper.FullRelationName{Schema: "public", Table: "orders"}, q))
-	store.AddWarning(NewLockTimeoutWarning(helper.FullRelationName{Schema: "public", Table: "users"}, q))
-
-	assert.Len(t, store.GetWarningsRaw(), 3, "raw warnings must not be collapsed")
-
-	got := store.GetWarnings()
-	require.Len(t, got, 2, "the two lock timeout warnings must collapse into one")
-	assert.Equal(t, CodeStateFileFailedToRead, got[0].GetCode())
-	assert.IsType(t, &LockTimeoutCollapsed{}, got[1])
 }
 
 func mustState(t *testing.T, w Warning) json.RawMessage {

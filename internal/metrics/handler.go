@@ -64,7 +64,11 @@ func (h *MetricsHandler) Close() {
 func initializeEngines(prodDb, previewDb *sql.DB, prodStats metricshelper.DatabaseMetrics, dbConfig *config.Database, fullConfig *config.Config, warningStore *warning.WarningStore) ([]engines.MetricEngine, error) {
 	enginesList := make([]engines.MetricEngine, 0)
 
-	enginesList = append(enginesList, engines.NewLocksEngine(prodDb, prodStats, warningStore))
+	classifierEngine, err := engines.NewClassifierEngine(prodDb, previewDb, dbConfig, warningStore)
+	if err != nil {
+		return nil, err
+	}
+	enginesList = append(enginesList, classifierEngine)
 
 	queryEngine, err := engines.NewExplainQueryEngine(previewDb, dbConfig, prodDb, prodStats, warningStore)
 	if err != nil {
