@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"apercu-cli/helper/warning"
 	"apercu-cli/internal/pgcontract"
 )
 
@@ -279,6 +280,13 @@ var clauses = map[pgcontract.Code]clause{
 	"R-DML-DELETE":    {lock: pgcontract.LockRowExclusive, op: pgcontract.OpKindDML, below: Everywhere},
 	"R-DML-MERGE":     {lock: pgcontract.LockRowExclusive, op: pgcontract.OpKindDML, below: Everywhere},
 	"R-DML-SELECTFOR": {lock: pgcontract.LockRowShare, op: pgcontract.OpKindNone, below: Everywhere},
+}
+
+// Every rule code owns a row, so the table registers them all as warnings rebuildable from the state file.
+func init() {
+	for code := range clauses {
+		warning.RegisterFindingCodes(code)
+	}
 }
 
 // reach is how far a touch goes into one kind of table below its relation.

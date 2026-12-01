@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 
+	"apercu-cli/config"
+	"apercu-cli/helper/warning"
 	"apercu-cli/internal/pgcatalog"
 	"apercu-cli/internal/pgcatalog/snapshot"
 	"apercu-cli/internal/pgclassify"
@@ -269,4 +271,25 @@ func recorderOf(catalog *pgcatalog.Catalog) *pgcatalog.Recorder {
 		return nil
 	}
 	return pgcatalog.NewRecorder(catalog)
+}
+
+// SolvedFromState reports how many warnings of a finding, stored by the last run and gone from this one,
+// are rebuilt from the state file and counted as solved. A finding whose code was never registered counts none.
+// The finding is graded Low and raised to WARN first, since only those become warnings.
+func SolvedFromState(t *testing.T, finding pgcontract.Finding) int {
+	t.Helper()
+
+	finding.Severity = pgcontract.SeverityWarn
+	finding.Level = pgcontract.LevelLow
+
+	dbState := config.NewDatabaseState()
+	for _, w := range warning.NewFindingWarnings(finding, "") {
+		state, err := w.GetStateValues()
+		require.NoError(t, err)
+		dbState.LastWarnings[w.GetFullCode()] = state
+	}
+	require.NotEmpty(t, dbState.LastWarnings, "test setup: %s produced no warning", finding.Code)
+
+	solved, _ := warning.NewWarningStore().ReconcileWarningsWithState(&dbState, nil)
+	return solved
 }

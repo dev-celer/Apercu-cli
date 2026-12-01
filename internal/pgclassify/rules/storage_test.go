@@ -176,3 +176,29 @@ func tablespaceCatalog(t *testing.T) *pgcatalog.Catalog {
 	require.NoError(t, err)
 	return catalog
 }
+
+// The moves have no row in the clause table, their codes are registered from the move forms.
+func TestMoveAllInTablespaceRebuiltFromState(t *testing.T) {
+	t.Parallel()
+
+	catalog := classifytest.Catalog(t)
+	cases := []struct {
+		sql  string
+		code pgcontract.Code
+	}{
+		{"ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE fast", "R-AT-002"},
+		{"ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE fast", "R-IX-ALLTABLESPACE"},
+		{"ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default SET TABLESPACE fast", "R-MV-ALLTABLESPACE"},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.code), func(t *testing.T) {
+			finding := classifytest.FindingOf(t, classifytest.Single(t, catalog, tc.sql), tc.code)
+			relations := map[string]bool{}
+			for _, target := range finding.Targets {
+				relations[target.Relation.String()] = true
+			}
+			assert.Equal(t, max(len(relations), 1), classifytest.SolvedFromState(t, finding),
+				"each relation's warning is rebuilt from the state file")
+		})
+	}
+}

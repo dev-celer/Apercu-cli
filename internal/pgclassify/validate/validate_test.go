@@ -891,3 +891,13 @@ func TestUnprovenNullableKeyCreatedByMigration(t *testing.T) {
 	require.Len(t, analyses, 2)
 	assert.Nil(t, filterV03(analyses[1]), "a partition the migration created is empty: its scan costs nothing")
 }
+
+func TestValidationCodesRebuiltFromState(t *testing.T) {
+	t.Parallel()
+
+	codes := []pgcontract.Code{validate.QueueRiskCode, validate.GateCode, validate.NullableKeyCode,
+		validate.MaintenanceStatementCode, validate.IndexRenameCode, validate.PartitionOfCode, validate.ExtensionScriptCode}
+	for _, code := range codes {
+		assert.Equalf(t, 1, classifytest.SolvedFromState(t, pgcontract.Finding{Code: code}), "%s is not registered", code)
+	}
+}

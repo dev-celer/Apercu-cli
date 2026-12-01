@@ -7,12 +7,18 @@ import (
 	"slices"
 	"strings"
 
+	"apercu-cli/helper/warning"
 	"apercu-cli/internal/pgclassify/rules/engine"
 	"apercu-cli/internal/pgclassify/session"
 	"apercu-cli/internal/pgclassify/stmt"
 	"apercu-cli/internal/pgcontract"
 	"apercu-cli/internal/pgparse/ir"
 )
+
+func init() {
+	warning.RegisterFindingCodes(QueueRiskCode, GateCode, NullableKeyCode, MaintenanceStatementCode,
+		IndexRenameCode, PartitionOfCode, ExtensionScriptCode)
+}
 
 // QueueRiskCode is a statement that can wait for a lock blocking writers or readers with nothing to bound the wait.
 const QueueRiskCode pgcontract.Code = "V-01"

@@ -88,6 +88,7 @@ func TestConverterRoundTrip(t *testing.T) {
 			),
 		},
 		{"lock_create_index_without_concurrently", lockWarnings[0]},
+		{"finding_warning", NewFindingWarnings(newTestFinding(pgcontract.LevelMedium, findingOrders), "ALTER TABLE public.orders ...")[0]},
 	}
 
 	for _, tc := range cases {

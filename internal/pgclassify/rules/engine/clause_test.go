@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"testing"
 
+	"apercu-cli/config"
+	"apercu-cli/helper/warning"
 	"apercu-cli/internal/pgcontract"
 
 	"github.com/stretchr/testify/assert"
@@ -84,4 +86,22 @@ func TestClauseGate(t *testing.T) {
 	assert.True(t, gated.accepts(pgcontract.Version17))
 	assert.True(t, gated.accepts(pgcontract.VersionUnknown), "an unknown production version reads as the newest")
 	assert.True(t, clause{}.accepts(pgcontract.Version15), "the zero range accepts every version")
+}
+
+// Every row of the clause table is registered, so a warning stored by the last run is rebuilt and counted as solved.
+func TestClauseCodesRebuiltFromState(t *testing.T) {
+	t.Parallel()
+
+	for code := range clauses {
+		finding := pgcontract.Finding{Code: code, Severity: pgcontract.SeverityWarn, Level: pgcontract.LevelLow}
+		dbState := config.NewDatabaseState()
+		for _, w := range warning.NewFindingWarnings(finding, "") {
+			state, err := w.GetStateValues()
+			require.NoError(t, err)
+			dbState.LastWarnings[w.GetFullCode()] = state
+		}
+
+		solved, _ := warning.NewWarningStore().ReconcileWarningsWithState(&dbState, nil)
+		assert.Equalf(t, 1, solved, "%s is not registered", code)
+	}
 }

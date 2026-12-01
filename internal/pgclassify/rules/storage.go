@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"apercu-cli/helper/warning"
 	"apercu-cli/internal/pgclassify/rules/engine"
 	"apercu-cli/internal/pgcontract"
 	"apercu-cli/internal/pgparse/ir"
@@ -125,6 +126,13 @@ var moveAllForms = map[pgcontract.Command]moveAll{
 		[]pgcontract.RelationKind{pgcontract.RelationKindIndex, pgcontract.RelationKindPartitionedIndex}},
 	"ALTER MATERIALIZED VIEW ALL IN TABLESPACE": {"R-MV-ALLTABLESPACE", "materialized view",
 		[]pgcontract.RelationKind{pgcontract.RelationKindMaterializedView}},
+}
+
+// The moves build their finding without an effect, so their codes have no row in the clause table to be registered from.
+func init() {
+	for _, form := range moveAllForms {
+		warning.RegisterFindingCodes(form.code)
+	}
 }
 
 // classifyMoveAll classify "ALL IN TABLESPACE".
