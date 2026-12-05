@@ -156,30 +156,26 @@ func TestConvertStatesToWarnings_UnknownCodeSkipped(t *testing.T) {
 	assert.Equal(t, CodeStateFileFailedToRead, got[0].GetCode())
 }
 
-func TestWarningStore_AddDedup(t *testing.T) {
+func TestWarningStore_AddIgnoresNil(t *testing.T) {
 	t.Parallel()
 
 	store := NewWarningStore()
-	w := NewStateFileWarning("/tmp/x")
-
-	store.AddWarning(w)
-	store.AddWarning(w)   // same pointer, must dedup
+	store.AddWarning(NewStateFileWarning("/tmp/x"))
 	store.AddWarning(nil) // must be ignored
 
 	assert.Len(t, store.GetWarningsRaw(), 1)
 }
 
-func TestWarningStore_AddDedupByIdentity(t *testing.T) {
+func TestWarningStore_AddKeepsSameFullCode(t *testing.T) {
 	t.Parallel()
 
 	store := NewWarningStore()
-	// Two distinct instances representing the same logical warning
-	// (same full code). A logical de-duplication should collapse them.
+	// The same relation can be warned on by several statements, e.g. a V-08 raised again at a higher level.
 	store.AddWarning(NewStateFileWarning("/tmp/x"))
 	store.AddWarning(NewStateFileWarning("/tmp/x"))
 
-	assert.Len(t, store.GetWarningsRaw(), 1,
-		"warnings with the same full code should be de-duplicated")
+	assert.Len(t, store.GetWarningsRaw(), 2,
+		"warnings with the same full code are all kept")
 }
 
 func TestReconcile_NilState(t *testing.T) {

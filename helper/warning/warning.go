@@ -93,12 +93,7 @@ func (s *WarningStore) AddWarning(w Warning) {
 	if isNilWarning(w) {
 		return
 	}
-
-	if !slices.ContainsFunc(s.Warnings, func(warning Warning) bool {
-		return w.GetFullCode() == warning.GetFullCode()
-	}) {
-		s.Warnings = append(s.Warnings, w)
-	}
+	s.Warnings = append(s.Warnings, w)
 }
 
 func (s *WarningStore) AddWarnings(w []Warning) {
