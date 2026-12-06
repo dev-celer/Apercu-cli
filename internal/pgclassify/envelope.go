@@ -4,21 +4,64 @@ import (
 	"apercu-cli/internal/pgcontract"
 )
 
-// envelopes output all LockEnvelope for this migration.
-// It extends a lock taken inside a transaction until the end of the transaction. and pinpoint which statement took the lock.
-func envelopes(statements []pgcontract.StatementAnalysis) []pgcontract.LockEnvelope {
-	var out []pgcontract.LockEnvelope
-	for start := 0; start < len(statements); {
-		end := start + 1
-		for end < len(statements) && sameTransaction(statements[end-1], statements[end]) {
-			end++
-		}
-		if end-start > 1 {
-			out = append(out, groupEnvelopes(statements[start:end], start)...)
-		}
-		start = end
+// envelopeTracker builds the LockEnvelope of the migration one statement at a time.
+// An envelope extends a lock taken inside a transaction until the end of the transaction, and pinpoints which statement took the lock.
+type envelopeTracker struct {
+	previous pgcontract.StatementAnalysis
+	// start is the position of the first statement of the open transaction group.
+	start int
+	// held holds every mode the open group took on each relation.
+	held    map[pgcontract.Relation]pgcontract.LockSet
+	pending []pgcontract.LockEnvelope
+	out     []pgcontract.LockEnvelope
+}
+
+// begin closes the open group when the statement starts another transaction. It runs before the statement's locks are
+// added, so held is what the earlier statements of its transaction hold.
+func (t *envelopeTracker) begin(index int, statement pgcontract.StatementAnalysis) {
+	if index > 0 && sameTransaction(t.previous, statement) {
+		return
 	}
-	return out
+	t.close(index)
+	t.start = index
+	if t.held == nil {
+		t.held = map[pgcontract.Relation]pgcontract.LockSet{}
+	}
+	clear(t.held)
+}
+
+// add opens an envelope for every lock the statement takes. Its window is known once the group closes.
+func (t *envelopeTracker) add(index int, statement pgcontract.StatementAnalysis) {
+	for _, locked := range statement.LockedRelations() {
+		already := t.held[locked.Relation]
+		t.held[locked.Relation] = already.With(locked.Lock)
+		t.pending = append(t.pending, pgcontract.LockEnvelope{
+			Relation: locked.Relation,
+			Lock:     locked.Lock,
+			TxnGroup: statement.TxnGroup,
+			OpenedBy: index,
+			Covered:  already.Covers(locked.Lock),
+		})
+	}
+	t.previous = statement
+}
+
+// close ends the open group before the statement at end. The envelopes run to the end of the group, since that is
+// where the locks are released. A statement alone in its transaction gets no envelope.
+func (t *envelopeTracker) close(end int) {
+	if end-t.start > 1 {
+		for _, envelope := range t.pending {
+			envelope.StatementsWindow = end - envelope.OpenedBy
+			t.out = append(t.out, envelope)
+		}
+	}
+	t.pending = t.pending[:0]
+}
+
+// finish closes the last group and returns every envelope of the migration.
+func (t *envelopeTracker) finish(end int) []pgcontract.LockEnvelope {
+	t.close(end)
+	return t.out
 }
 
 // sameTransaction reports whether two statements are in the same transaction explicit or implicit.
@@ -40,27 +83,4 @@ var endsTransaction = map[pgcontract.Command]bool{
 	"COMMIT":              true,
 	"ROLLBACK":            true,
 	"PREPARE TRANSACTION": true,
-}
-
-// groupEnvelopes opens an envelope for every lock a statement takes in its transaction group. The
-// envelope runs to the end of the group, since that is where the locks are released.
-// The group holds every mode it took on a relation, not the strongest one, so coverage goes through the conflict matrix.
-func groupEnvelopes(group []pgcontract.StatementAnalysis, offset int) []pgcontract.LockEnvelope {
-	running := map[pgcontract.Relation]pgcontract.LockSet{}
-	var out []pgcontract.LockEnvelope
-	for i, statement := range group {
-		for _, locked := range statement.LockedRelations() {
-			already := running[locked.Relation]
-			running[locked.Relation] = already.With(locked.Lock)
-			out = append(out, pgcontract.LockEnvelope{
-				Relation:         locked.Relation,
-				Lock:             locked.Lock,
-				TxnGroup:         statement.TxnGroup,
-				OpenedBy:         offset + i,
-				StatementsWindow: len(group) - i,
-				Covered:          already.Covers(locked.Lock),
-			})
-		}
-	}
-	return out
 }

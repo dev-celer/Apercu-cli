@@ -24,14 +24,21 @@ func AnalyzeWith(catalog *pgcatalog.Catalog, thresholds grade.Thresholds, events
 	intake := parseEvents(events)
 
 	analysis := pgcontract.MigrationAnalysis{Versions: catalog.VersionRange()}
-	for _, source := range intake {
+	var tracker envelopeTracker
+	for i, source := range intake {
 		statement := classifier.NextInCycle(source.statement, source.cycle)
 		statement.Cycle = source.cycle
 		levelGrading(classifier.State(), thresholds, statement.Findings)
+
+		// The transaction's locks are read before the statement adds its own.
+		tracker.begin(i, statement)
+		statement.Findings = append(statement.Findings, heldLockExposure(classifier.State(), thresholds, statement, tracker.held, analysis.Statements[tracker.start:])...)
+		tracker.add(i, statement)
+
 		analysis.Versions = validate.MigrationVersions(analysis.Versions, source.statement, statement.Errors)
 		analysis.Statements = append(analysis.Statements, statement)
 	}
-	analysis.Envelopes = envelopes(analysis.Statements)
+	analysis.Envelopes = tracker.finish(len(analysis.Statements))
 	pruneCoveredUnboundedQueueRisk(analysis.Statements, analysis.Envelopes)
 	return analysis
 }

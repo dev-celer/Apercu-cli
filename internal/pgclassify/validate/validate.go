@@ -1,4 +1,4 @@
-// Package validate holds the checks V-01 to V-07, which run after the rules and add warnings from
+// Package validate holds the checks V-01 to V-08, which run after the rules and add warnings from
 // what the rules found.
 package validate
 
@@ -17,8 +17,13 @@ import (
 
 func init() {
 	warning.RegisterFindingCodes(QueueRiskCode, GateCode, NullableKeyCode, MaintenanceStatementCode,
-		IndexRenameCode, PartitionOfCode, ExtensionScriptCode)
+		IndexRenameCode, PartitionOfCode, ExtensionScriptCode, HeldLockExposureCode)
 }
+
+// HeldLockExposureCode is a relation the transaction already holds under a blocking lock while a later statement of the
+// same transaction scans or rewrites a relation, so the relation stays blocked for as long as that statement runs.
+// It is raised by the pipeline, which knows what the transaction holds and how to grade it.
+const HeldLockExposureCode pgcontract.Code = "V-08"
 
 // QueueRiskCode is a statement that can wait for a lock blocking writers or readers with nothing to bound the wait.
 const QueueRiskCode pgcontract.Code = "V-01"
