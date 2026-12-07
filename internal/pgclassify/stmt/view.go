@@ -20,15 +20,18 @@ type View struct {
 	Version pgcontract.Version
 	// relations is statement.Relations resolved through the search path.
 	Relations []pgcatalog.RelationInfo
+	// RowsAffected is the rows the statement touched on the preview, -1 when unknown.
+	RowsAffected int64
 }
 
 // New resolves the relations a statement names, through the search path in force.
 func New(state *pgcatalog.State, context session.Context, statement ir.Statement) View {
 	v := View{
-		State:     state,
-		Context:   context,
-		Statement: statement,
-		Version:   state.Version(),
+		State:        state,
+		Context:      context,
+		Statement:    statement,
+		Version:      state.Version(),
+		RowsAffected: -1,
 	}
 	for _, named := range statement.Relations {
 		v.Relations = append(v.Relations, state.Resolve(named.Name, context.SearchPath))
@@ -89,7 +92,7 @@ func (s View) InfoOf(rel snapshot.Relation) pgcatalog.RelationInfo {
 	if info, ok := s.State.RelationByKey(pgcatalog.KeyFromOID(rel.OID)); ok {
 		return info
 	}
-	return pgcatalog.RelationInfo{Name: rel.RelationName(), ProdBytes: -1, ProdRows: -1}
+	return pgcatalog.UnknownRelation(rel.RelationName())
 }
 
 // RelationByOID is a relation the catalog knows by OID, in the shape a touch carries.

@@ -25,7 +25,31 @@ type Statement struct {
 	Options []Option
 	// Features is the version-bound syntax the statement uses.
 	Features []Feature
+	// Insert is where an INSERT takes its rows from, nil for every other statement.
+	Insert   *InsertSource
 	Unparsed string
+}
+
+// InsertSourceKind is the shape of the rows an INSERT adds, which decides how many it adds on production.
+type InsertSourceKind uint8
+
+const (
+	// InsertQuery is a query whose row count is not tied to one relation.
+	InsertQuery InsertSourceKind = iota
+	// InsertValues is a fixed set of rows: VALUES, DEFAULT VALUES or a SELECT without FROM.
+	InsertValues
+	// InsertAggregate is a SELECT aggregating without GROUP BY, a single row.
+	InsertAggregate
+	// InsertSelect is a SELECT reading its rows from one relation, joined on equality to the other ones.
+	InsertSelect
+)
+
+// InsertSource is where an INSERT takes its rows from.
+type InsertSource struct {
+	Kind InsertSourceKind
+	// JoinKeys are, for an InsertSelect, the columns each relation joined to the base one is equated on. The base is
+	// the statement's Relations[1], the joined ones follow it in the same order as JoinKeys.
+	JoinKeys [][]string
 }
 
 // Parsed reports whether the statement produced an IR at all.

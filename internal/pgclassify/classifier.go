@@ -38,16 +38,20 @@ func (c *Classifier) Analyze(statements []ir.Statement) []pgcontract.StatementAn
 
 // Next classifies one statement that had its protocol cycle to itself, and advances the session past it.
 func (c *Classifier) Next(statement ir.Statement) pgcontract.StatementAnalysis {
-	return c.classify(statement, c.session.Next(statement))
+	analysis, _ := c.classify(statement, c.session.Next(statement), -1)
+	return analysis
 }
 
-// NextInCycle classifies one statement of the given protocol cycle and advances the session past it.
-func (c *Classifier) NextInCycle(statement ir.Statement, cycle int) pgcontract.StatementAnalysis {
-	return c.classify(statement, c.session.NextInCycle(statement, cycle))
+// NextInCycle classifies one statement of the given protocol cycle, which touched rowsAffected rows on the preview (-1
+// when unknown), and advances the session past it. The view is the statement as the rules saw it, zero when it did
+// not parse.
+func (c *Classifier) NextInCycle(statement ir.Statement, cycle int, rowsAffected int64) (pgcontract.StatementAnalysis, stmt.View) {
+	return c.classify(statement, c.session.NextInCycle(statement, cycle), rowsAffected)
 }
 
-// classify produces the record of one statement running under the context the session handed out.
-func (c *Classifier) classify(statement ir.Statement, context session.Context) pgcontract.StatementAnalysis {
+// classify produces the record of one statement running under the context the session handed out, and the view the
+// rules saw it through.
+func (c *Classifier) classify(statement ir.Statement, context session.Context, rowsAffected int64) (pgcontract.StatementAnalysis, stmt.View) {
 	analysis := pgcontract.StatementAnalysis{
 		RawSQL:        statement.RawSQL,
 		TxnGroup:      pgcontract.TxnGroup(context.Group),
@@ -59,10 +63,11 @@ func (c *Classifier) classify(statement ir.Statement, context session.Context) p
 	}
 	if !statement.Parsed() {
 		c.recorder.MarkBlind()
-		return analysis
+		return analysis, stmt.View{}
 	}
 
 	ruled := c.scope(statement, context)
+	ruled.RowsAffected = rowsAffected
 	if classify := rules.For(statement.Command); classify != nil {
 		findings, errors := classify(ruled)
 		analysis.Findings = findings
@@ -94,7 +99,7 @@ func (c *Classifier) classify(statement ir.Statement, context session.Context) p
 	if ran {
 		c.shadow.Retire(ruled.Scope)
 	}
-	return analysis
+	return analysis, ruled.View
 }
 
 // collapseStatementLocks keep the strongest lock for every relation a statement lock.

@@ -1,6 +1,8 @@
 package pgparse
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"apercu-cli/internal/pgcontract"
@@ -85,6 +87,141 @@ func normalizeSelect(stmt *pg_query.SelectStmt, s ir.Statement) ir.Statement {
 		})
 	}
 	return s
+}
+
+// insertSource is the shape of the rows an INSERT adds. It never looks past what decides how many rows that is: a
+// WHERE clause filters, it does not multiply.
+func insertSource(stmt *pg_query.InsertStmt) *ir.InsertSource {
+	query, ok := stmt.SelectStmt.GetNode().(*pg_query.Node_SelectStmt)
+	if !ok {
+		// DEFAULT VALUES.
+		return &ir.InsertSource{Kind: ir.InsertValues}
+	}
+	sel := query.SelectStmt
+	source := &ir.InsertSource{Kind: ir.InsertQuery}
+	switch {
+	case len(sel.ValuesLists) > 0:
+		source.Kind = ir.InsertValues
+	case sel.Op != pg_query.SetOperation_SETOP_NONE:
+	case len(sel.GroupClause) == 0 && slices.ContainsFunc(sel.TargetList, aggregates):
+		source.Kind = ir.InsertAggregate
+	case len(sel.FromClause) == 0:
+		source.Kind = ir.InsertValues
+	case sel.WithClause == nil && len(sel.FromClause) == 1:
+		if keys, ok := joinKeys(sel.FromClause[0]); ok {
+			source.Kind, source.JoinKeys = ir.InsertSelect, keys
+		}
+	}
+	return source
+}
+
+// aggregateNames are the built-in aggregates a target list is recognized as aggregating by.
+var aggregateNames = map[string]bool{
+	"count": true, "sum": true, "min": true, "max": true, "avg": true, "every": true, "bool_and": true, "bool_or": true,
+	"string_agg": true, "array_agg": true, "json_agg": true, "jsonb_agg": true, "json_object_agg": true, "jsonb_object_agg": true,
+}
+
+// aggregates reports whether a target list entry is an aggregate call, a window function being none.
+func aggregates(node *pg_query.Node) bool {
+	target, ok := node.GetNode().(*pg_query.Node_ResTarget)
+	if !ok {
+		return false
+	}
+	value := target.ResTarget.Val
+	if cast, ok := value.GetNode().(*pg_query.Node_TypeCast); ok {
+		value = cast.TypeCast.Arg
+	}
+	call, ok := value.GetNode().(*pg_query.Node_FuncCall)
+	if !ok || call.FuncCall.Over != nil {
+		return false
+	}
+	return call.FuncCall.AggStar || aggregateNames[lastName(call.FuncCall.Funcname)]
+}
+
+// joinKeys is the columns each relation joined to the base one is equated on, in the order the FROM entry names them.
+// It is false unless the entry is one relation, inner or left joined to plain relations on column equalities.
+func joinKeys(node *pg_query.Node) ([][]string, bool) {
+	switch n := node.GetNode().(type) {
+	case *pg_query.Node_RangeVar:
+		return nil, true
+	case *pg_query.Node_JoinExpr:
+		join := n.JoinExpr
+		if join.IsNatural || (join.Jointype != pg_query.JoinType_JOIN_INNER && join.Jointype != pg_query.JoinType_JOIN_LEFT) {
+			return nil, false
+		}
+		joined, ok := join.Rarg.GetNode().(*pg_query.Node_RangeVar)
+		if !ok {
+			return nil, false
+		}
+		keys, ok := joinKeys(join.Larg)
+		if !ok {
+			return nil, false
+		}
+		columns := nameParts(join.UsingClause)
+		if len(columns) == 0 {
+			columns, ok = equatedColumns(join.Quals, joined.RangeVar)
+			if !ok {
+				return nil, false
+			}
+		}
+		return append(keys, columns), true
+	default:
+		return nil, false
+	}
+}
+
+// equatedColumns is the columns of the joined relation a join condition equates, false unless the condition is only
+// column equalities, each one with a side on the joined relation.
+func equatedColumns(quals *pg_query.Node, joined *pg_query.RangeVar) ([]string, bool) {
+	var conditions []*pg_query.Node
+	switch n := quals.GetNode().(type) {
+	case *pg_query.Node_BoolExpr:
+		if n.BoolExpr.Boolop != pg_query.BoolExprType_AND_EXPR {
+			return nil, false
+		}
+		conditions = n.BoolExpr.Args
+	case *pg_query.Node_AExpr:
+		conditions = []*pg_query.Node{quals}
+	default:
+		return nil, false
+	}
+
+	ref := relationRef(joined)
+	name := cmp.Or(ref.Alias, ref.Name.Table)
+	columns := make([]string, 0, len(conditions))
+	for _, condition := range conditions {
+		equality, ok := condition.GetNode().(*pg_query.Node_AExpr)
+		if !ok || equality.AExpr.Kind != pg_query.A_Expr_Kind_AEXPR_OP || lastName(equality.AExpr.Name) != "=" {
+			return nil, false
+		}
+		left, leftOk := qualifiedColumn(equality.AExpr.Lexpr)
+		right, rightOk := qualifiedColumn(equality.AExpr.Rexpr)
+		if !leftOk || !rightOk {
+			return nil, false
+		}
+		switch {
+		case left[0] == name && right[0] != name:
+			columns = append(columns, left[1])
+		case right[0] == name && left[0] != name:
+			columns = append(columns, right[1])
+		default:
+			return nil, false
+		}
+	}
+	return columns, true
+}
+
+// qualifiedColumn is the relation qualifier and the column of a column reference that has one.
+func qualifiedColumn(node *pg_query.Node) ([2]string, bool) {
+	ref, ok := node.GetNode().(*pg_query.Node_ColumnRef)
+	if !ok {
+		return [2]string{}, false
+	}
+	parts := nameParts(ref.ColumnRef.Fields)
+	if len(parts) < 2 || parts[len(parts)-1] == "*" {
+		return [2]string{}, false
+	}
+	return [2]string{parts[len(parts)-2], parts[len(parts)-1]}, true
 }
 
 func lockingStrength(strength pg_query.LockClauseStrength) string {

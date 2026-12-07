@@ -26,13 +26,13 @@ func AnalyzeWith(catalog *pgcatalog.Catalog, thresholds grade.Thresholds, events
 	analysis := pgcontract.MigrationAnalysis{Versions: catalog.VersionRange()}
 	var tracker envelopeTracker
 	for i, source := range intake {
-		statement := classifier.NextInCycle(source.statement, source.cycle)
+		statement, view := classifier.NextInCycle(source.statement, source.cycle, source.rowsAffected)
 		statement.Cycle = source.cycle
 		levelGrading(classifier.State(), thresholds, statement.Findings)
 
 		// The transaction's locks are read before the statement adds its own.
 		tracker.begin(i, statement)
-		statement.Findings = append(statement.Findings, heldLockExposure(classifier.State(), thresholds, statement, tracker.held, analysis.Statements[tracker.start:])...)
+		statement.Findings = append(statement.Findings, heldLockExposure(classifier.State(), thresholds, statement, view, tracker.held, analysis.Statements[tracker.start:])...)
 		tracker.add(i, statement)
 
 		analysis.Versions = validate.MigrationVersions(analysis.Versions, source.statement, statement.Errors)
@@ -75,14 +75,23 @@ func pruneCoveredUnboundedQueueRisk(statements []pgcontract.StatementAnalysis, e
 type source struct {
 	statement ir.Statement
 	cycle     int
+	// rowsAffected is the rows the statement touched on the preview, -1 when unknown.
+	rowsAffected int64
 }
 
 // parseEvents parse every event into its statements, each one tagged with the cycle it ran under.
+//
+// The rows affected are only kept for an event holding one statement: the command tag is the last statement's.
 func parseEvents(events []pgcontract.QueryEvent) []source {
 	var intake []source
 	for _, event := range events {
-		for _, parsed := range pgparse.Parse(event.SQL) {
-			intake = append(intake, source{statement: parsed, cycle: event.Cycle})
+		parsed := pgparse.Parse(event.SQL)
+		rowsAffected := int64(-1)
+		if len(parsed) == 1 {
+			rowsAffected = event.RowsAffected
+		}
+		for _, statement := range parsed {
+			intake = append(intake, source{statement: statement, cycle: event.Cycle, rowsAffected: rowsAffected})
 		}
 	}
 	return intake

@@ -1,9 +1,11 @@
 package pgclassify_test
 
 import (
+	"slices"
 	"testing"
 
 	"apercu-cli/helper/warning"
+	"apercu-cli/internal/pgcatalog"
 	"apercu-cli/internal/pgcatalog/snapshot"
 	"apercu-cli/internal/pgclassify"
 	"apercu-cli/internal/pgclassify/classifytest"
@@ -131,7 +133,7 @@ func TestHeldLockExposureSkipped(t *testing.T) {
 			classifytest.Event(rewriteUsers),
 			classifytest.Event("COMMIT"),
 		)},
-		{"dml statement", classifytest.Apart(
+		{"dml statement touching no row", classifytest.Apart(
 			classifytest.Event("BEGIN"),
 			classifytest.Event("ALTER TABLE orders ADD COLUMN z int"),
 			classifytest.Event("UPDATE users SET email = lower(email)"),
@@ -178,4 +180,96 @@ func TestHeldLockExposureCoveredByTheStatementOwnFinding(t *testing.T) {
 
 	assert.Equal(t, pgcontract.LevelHigh, classifytest.FindingOf(t, analysis.Statements[2], "R-AT-TYPE").Level)
 	assert.Empty(t, heldLockFindings(analysis))
+}
+
+// hotOrdersMillionRows makes orders read 500 times per second, and users and orders hold a million rows on production
+// against 500 on the preview: a statement touching every preview row touches a million on production, Large.
+func hotOrdersMillionRows(t *testing.T) func(prod *snapshot.Snapshot) {
+	return func(prod *snapshot.Snapshot) {
+		hotOrdersBigUsers(t)(prod)
+		classifytest.TableStat(t, prod, "users").LiveTup = 1_000_000
+		classifytest.TableStat(t, prod, "orders").LiveTup = 1_000_000
+	}
+}
+
+// heldDuring is the V-08 findings of a statement run while the transaction holds orders under ACCESS EXCLUSIVE.
+func heldDuring(catalog *pgcatalog.Catalog, statement pgcontract.QueryEvent) (pgcontract.MigrationAnalysis, []pgcontract.Finding) {
+	analysis := pgclassify.Analyze(catalog, classifytest.Apart(
+		classifytest.Event("BEGIN"),
+		classifytest.Event("ALTER TABLE orders ADD COLUMN z int"),
+		statement,
+		classifytest.Event("COMMIT"),
+	))
+	return analysis, heldLockFindings(analysis)[2]
+}
+
+func TestHeldLockExposureDML(t *testing.T) {
+	t.Parallel()
+
+	analysis, held := heldDuring(classifytest.ProdCatalog(t, hotOrdersMillionRows(t)),
+		classifytest.EventRows("UPDATE users SET email = lower(email)", 500))
+
+	require.Len(t, held, 1)
+	finding := held[0]
+	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadLarge, pgcontract.TrafficHot), finding.Level, "500 of 500 preview rows is a million on production")
+	assert.Equal(t, relationName("orders"), finding.Targets[0].Relation.Name)
+	assert.Contains(t, finding.Message, "updates "+relationName("users").String())
+	assert.Equal(t, pgcontract.LevelUnset, classifytest.FindingOf(t, analysis.Statements[2], "R-DML-UPDATE").Level,
+		"the statement's own DML finding stays ungraded")
+}
+
+func TestHeldLockExposureDMLWorkload(t *testing.T) {
+	t.Parallel()
+
+	small := pgcontract.GradeLevel(pgcontract.WorkloadSmall, pgcontract.TrafficHot)
+	large := pgcontract.GradeLevel(pgcontract.WorkloadLarge, pgcontract.TrafficHot)
+	tests := []struct {
+		name  string
+		event pgcontract.QueryEvent
+		level pgcontract.Level // LevelUnset for no finding.
+	}{
+		{"update projected", classifytest.EventRows("UPDATE users SET email = lower(email) WHERE id < 5", 5), small},
+		{"delete projected", classifytest.EventRows("DELETE FROM users", 500), large},
+		{"insert values as is", classifytest.EventRows("INSERT INTO users (id) VALUES (1)", 500_000), large},
+		{"few inserted values", classifytest.EventRows("INSERT INTO users (id) VALUES (1)", 500), small},
+		{"copy as is", classifytest.EventRows("COPY users FROM STDIN", 500_000), large},
+		{"insert select projected on its relation", classifytest.EventRows("INSERT INTO users (id) SELECT id + 1000 FROM users", 500), large},
+		{"insert select joined on a unique key", classifytest.EventRows(
+			"INSERT INTO users (id) SELECT o.id FROM orders o JOIN users u ON u.id = o.user_id", 500), large},
+		{"insert select joined on a non-unique key", classifytest.EventRows(
+			"INSERT INTO users (id) SELECT u.id FROM users u JOIN orders o ON o.user_id = u.id", 500), pgcontract.LevelUnset},
+		{"insert select aggregate", classifytest.EventRows("INSERT INTO users (id) SELECT max(id) + 1 FROM users", 1), small},
+		{"insert select of a set operation", classifytest.EventRows(
+			"INSERT INTO users (id) SELECT id FROM users UNION SELECT id FROM orders", 500), pgcontract.LevelUnset},
+		{"rows unknown", classifytest.EventRows("DELETE FROM users", -1), pgcontract.LevelUnset},
+		{"no row touched", classifytest.EventRows("DELETE FROM users", 0), pgcontract.LevelUnset},
+		{"rows of a several statement event", classifytest.EventRows("DELETE FROM users; SELECT 1", 500), pgcontract.LevelUnset},
+	}
+	catalog := classifytest.ProdCatalog(t, hotOrdersMillionRows(t))
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, held := heldDuring(catalog, test.event)
+			if test.level == pgcontract.LevelUnset {
+				assert.Empty(t, held)
+				return
+			}
+			require.Len(t, held, 1)
+			assert.Equal(t, test.level, held[0].Level)
+		})
+	}
+}
+
+func TestHeldLockExposureDMLWithoutProductionRows(t *testing.T) {
+	t.Parallel()
+
+	tune := func(prod *snapshot.Snapshot) {
+		hotOrdersMillionRows(t)(prod)
+		prod.TableStats = slices.DeleteFunc(prod.TableStats, func(stat snapshot.TableStat) bool { return stat.Name == "users" })
+	}
+	_, held := heldDuring(classifytest.ProdCatalog(t, tune), classifytest.EventRows("DELETE FROM users", 500))
+
+	require.Len(t, held, 1)
+	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadSmall, pgcontract.TrafficHot), held[0].Level, "the preview rows as they are")
 }

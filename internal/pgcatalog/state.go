@@ -63,7 +63,7 @@ func (s *State) lookup(name helper.FullRelationName) RelationInfo {
 // unresolved counts a name nothing holds as unresolved and returns the relation it would be.
 func (s *State) unresolved(name helper.FullRelationName) RelationInfo {
 	s.overlay.Unresolved[name] = struct{}{}
-	return RelationInfo{Name: name, ProdBytes: -1, ProdRows: -1}
+	return UnknownRelation(name)
 }
 
 // find lookup qualified relation name in the catalog and the shadow overlay to return it's current state.
@@ -89,14 +89,11 @@ func (s *State) find(name helper.FullRelationName) (RelationInfo, bool) {
 
 func (s *State) created(key CreatedKey) RelationInfo {
 	rel := s.overlay.CreatedRelations[key]
-	return RelationInfo{
-		Name:      rel.Name,
-		Relation:  snapshot.Relation{Namespace: rel.Name.Schema, Name: rel.Name.Table, Kind: rel.Kind},
-		Origin:    OriginCreated,
-		ProdBytes: -1,
-		ProdRows:  -1,
-		key:       KeyFromCreatedKey(key),
-	}
+	info := UnknownRelation(rel.Name)
+	info.Relation = snapshot.Relation{Namespace: rel.Name.Schema, Name: rel.Name.Table, Kind: rel.Kind}
+	info.Origin = OriginCreated
+	info.key = KeyFromCreatedKey(key)
+	return info
 }
 
 // Holds reports whether a relation of that exact name exists at this point of the migration.

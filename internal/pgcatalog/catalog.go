@@ -22,6 +22,7 @@ type Catalog struct {
 	byOID  map[snapshot.OID]snapshot.Relation
 
 	previewSizes map[snapshot.OID]int64                // Relation size in bytes on the preview database.
+	previewRows  map[snapshot.OID]int64                // Relation live tuples on the preview database, -1 if unknown.
 	prodUsages   map[helper.FullRelationName]prodUsage // Relation size and activity on the production database.
 
 	relations  relationIndex
@@ -66,6 +67,7 @@ func NewCatalog(opts CatalogOptions) (*Catalog, error) {
 		extensions:   map[string]snapshot.Extension{},
 		tableStats:   map[helper.FullRelationName]snapshot.TableStat{},
 		previewSizes: make(map[snapshot.OID]int64, len(opts.Pre.Relations)),
+		previewRows:  make(map[snapshot.OID]int64, len(opts.Pre.Relations)),
 		prodUsages:   map[helper.FullRelationName]prodUsage{},
 	}
 
@@ -100,6 +102,7 @@ func NewCatalog(opts CatalogOptions) (*Catalog, error) {
 	}
 
 	c.buildSize(rawProdUsage)
+	c.buildPreviewRows(opts.Pre.TableStats)
 
 	return c, nil
 }
@@ -133,11 +136,16 @@ func (c *Catalog) existing(name helper.FullRelationName, rel snapshot.Relation) 
 	if usage, ok := c.prodUsages[rel.RelationName()]; ok {
 		prodBytes, prodRows = usage.bytes, usage.rows
 	}
+	previewRows := int64(-1)
+	if rows, ok := c.previewRows[rel.OID]; ok {
+		previewRows = rows
+	}
 	return RelationInfo{
 		Name:         name,
 		Relation:     rel,
 		Origin:       OriginExisting,
 		PreviewBytes: c.previewSizes[rel.OID],
+		PreviewRows:  previewRows,
 		ProdBytes:    prodBytes,
 		ProdRows:     prodRows,
 		key:          KeyFromOID(rel.OID),
@@ -187,16 +195,51 @@ func (c *Catalog) buildSize(rawProdUsage map[helper.FullRelationName]prodUsage) 
 
 // previewSizeOf is the size the schema snapshot reports.
 func (c *Catalog) previewSizeOf(rel snapshot.Relation) int64 {
+	total, _ := c.rollUp(rel, func(rel snapshot.Relation) (int64, bool) { return storageBytes(rel), true })
+	return total
+}
+
+// rollUp is the value of a relation, or, for a partitioned parent, the sum over its leaves. It is false when no leaf
+// has a value.
+func (c *Catalog) rollUp(rel snapshot.Relation, valueOf func(snapshot.Relation) (int64, bool)) (int64, bool) {
 	if !pgcontract.RelationKindFromRelkind(rel.Kind).IsPartitioned() {
-		return storageBytes(rel)
+		return valueOf(rel)
 	}
 	var total int64
+	var known bool
 	for _, leaf := range c.relations.partitionDescendants(KeyFromOID(rel.OID)) {
 		if child, ok := c.byOID[leaf.oid]; ok {
-			total += storageBytes(child)
+			if value, found := valueOf(child); found {
+				total += value
+				known = true
+			}
 		}
 	}
-	return total
+	return total, known
+}
+
+// buildPreviewRows builds the previewRows map from the preview live tuples, or the planner estimate of a relation
+// the statistics miss.
+func (c *Catalog) buildPreviewRows(stats []snapshot.TableStat) {
+	liveTuples := make(map[snapshot.OID]int64, len(stats))
+	for _, stat := range stats {
+		liveTuples[stat.RelID] = stat.LiveTup
+	}
+	rowsOf := func(rel snapshot.Relation) (int64, bool) {
+		if rows, ok := liveTuples[rel.OID]; ok {
+			return rows, true
+		}
+		if rel.Tuples >= 0 {
+			return int64(rel.Tuples), true
+		}
+		return 0, false
+	}
+
+	for oid, rel := range c.byOID {
+		if rows, known := c.rollUp(rel, rowsOf); known {
+			c.previewRows[oid] = rows
+		}
+	}
 }
 
 // storageBytes is what one relation occupies.

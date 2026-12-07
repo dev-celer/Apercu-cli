@@ -7,17 +7,18 @@ import (
 
 	"apercu-cli/internal/pgcatalog"
 	"apercu-cli/internal/pgclassify/grade"
+	"apercu-cli/internal/pgclassify/stmt"
 	"apercu-cli/internal/pgclassify/validate"
 	"apercu-cli/internal/pgcontract"
 )
 
 // heldLockExposure raises a finding for every relation the transaction already holds under a blocking lock while the
-// statement scans or rewrites a relation: the held relation stays blocked as long as the statement runs.
+// statement scans, rewrites or writes rows to a relation: the held relation stays blocked as long as the statement runs.
 //
 // The level is graded on the statement workload and the held relation traffic. A relation is raised again in the same
 // transaction only when its level increases over what the earlier statements raised, and not when the statement already
-// warns on it at that level. DML is left out for now.
-func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, statement pgcontract.StatementAnalysis,
+// warns on it at that level.
+func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, statement pgcontract.StatementAnalysis, view stmt.View,
 	held map[pgcontract.Relation]pgcontract.LockSet, earlier []pgcontract.StatementAnalysis) []pgcontract.Finding {
 	if statement.HasErrors() {
 		return nil
@@ -43,7 +44,7 @@ func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, state
 	if len(candidates) == 0 {
 		return nil
 	}
-	workload, driver := statementWorkload(state, thresholds, statement)
+	workload, driver := statementWorkload(state, thresholds, statement, view)
 	if workload == pgcontract.WorkloadNone {
 		return nil
 	}
@@ -70,15 +71,15 @@ func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, state
 			// LockNone keeps the held relation out of the statement's own locks: the transaction took it earlier.
 			Targets: []pgcontract.Target{{Relation: relation, Lock: pgcontract.LockNone, OpKind: pgcontract.OpKindNone, Role: pgcontract.TargetRoleImplicit}},
 			Message: fmt.Sprintf("%s stays locked in %s by the transaction while this statement %s %s (%s workload), blocking %s on a %s relation until the transaction ends",
-				relation, lock, opVerb(driver.OpKind), driver.Relation, workload, blockedActivity(lock), traffic),
+				relation, lock, opVerb(driver.OpKind, statement.Command), driver.Relation, workload, blockedActivity(lock), traffic),
 		})
 	}
 	return out
 }
 
-// statementWorkload is the heaviest scan or rewrite workload of the statement and the target doing it, WorkloadNone
-// when the statement does none or production lacks what it is graded on.
-func statementWorkload(state *pgcatalog.State, thresholds grade.Thresholds, statement pgcontract.StatementAnalysis) (pgcontract.Workload, pgcontract.Target) {
+// statementWorkload is the heaviest scan, rewrite or DML workload of the statement and the target doing it,
+// WorkloadNone when the statement does none or what it is graded on is missing.
+func statementWorkload(state *pgcatalog.State, thresholds grade.Thresholds, statement pgcontract.StatementAnalysis, view stmt.View) (pgcontract.Workload, pgcontract.Target) {
 	var (
 		heaviest pgcontract.Workload
 		driver   pgcontract.Target
@@ -97,6 +98,9 @@ func statementWorkload(state *pgcatalog.State, thresholds grade.Thresholds, stat
 				heaviest, driver = workload, target
 			}
 		}
+	}
+	if workload, target, ok := dmlWorkload(state, thresholds, statement, view); ok && workload > heaviest {
+		heaviest, driver = workload, target
 	}
 	return heaviest, driver
 }
@@ -128,11 +132,26 @@ func warnsOn(statement pgcontract.StatementAnalysis, relation pgcontract.Relatio
 	return false
 }
 
-func opVerb(op pgcontract.OpKind) string {
-	if op == pgcontract.OpKindRewrite {
+func opVerb(op pgcontract.OpKind, command pgcontract.Command) string {
+	switch op {
+	case pgcontract.OpKindRewrite:
 		return "rewrites"
+	case pgcontract.OpKindDML:
+		if verb, ok := dmlVerbs[command]; ok {
+			return verb
+		}
+		return "writes to"
+	default:
+		return "scans"
 	}
-	return "scans"
+}
+
+var dmlVerbs = map[pgcontract.Command]string{
+	"INSERT":    "inserts into",
+	"UPDATE":    "updates",
+	"DELETE":    "deletes from",
+	"MERGE":     "merges into",
+	"COPY FROM": "copies into",
 }
 
 func blockedActivity(lock pgcontract.Lock) string {

@@ -207,6 +207,11 @@ func Event(sql string) pgcontract.QueryEvent {
 	return pgcontract.QueryEvent{SQL: sql}
 }
 
+// EventRows is one proxy event whose command tag reported the rows it touched.
+func EventRows(sql string, rows int64) pgcontract.QueryEvent {
+	return pgcontract.QueryEvent{SQL: sql, RowsAffected: rows}
+}
+
 // Cycle stamps one protocol cycle on a run of events, which is what one client message becomes.
 // Several events in one cycle is an extended-protocol pipeline: an Execute each, closed by one Sync,
 // still one implicit transaction on the server.

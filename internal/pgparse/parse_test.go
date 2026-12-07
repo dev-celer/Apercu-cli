@@ -510,3 +510,48 @@ func constraintOf(t *testing.T, s ir.Statement) ir.ConstraintDef {
 	require.NotNil(t, s.Subcommands[0].Constraint)
 	return *s.Subcommands[0].Constraint
 }
+
+// TestInsertSource: the shape of the rows an INSERT adds, which decides whether its row count can be projected to
+// production through one relation.
+func TestInsertSource(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		sql  string
+		kind ir.InsertSourceKind
+		keys [][]string
+	}{
+		{name: "values", sql: "INSERT INTO t VALUES (1), (2)", kind: ir.InsertValues},
+		{name: "default values", sql: "INSERT INTO t DEFAULT VALUES", kind: ir.InsertValues},
+		{name: "select without from", sql: "INSERT INTO t SELECT 1, 'a'", kind: ir.InsertValues},
+		{name: "one relation", sql: "INSERT INTO t SELECT * FROM s WHERE s.a > 1", kind: ir.InsertSelect},
+		{name: "aggregate", sql: "INSERT INTO t SELECT count(*) FROM s", kind: ir.InsertAggregate},
+		{name: "cast aggregate", sql: "INSERT INTO t SELECT max(a)::int FROM s JOIN u ON true", kind: ir.InsertAggregate},
+		{name: "grouped aggregate", sql: "INSERT INTO t SELECT a, count(*) FROM s GROUP BY a", kind: ir.InsertSelect},
+		{name: "window function", sql: "INSERT INTO t SELECT count(*) OVER () FROM s", kind: ir.InsertSelect},
+		{name: "joined on equality", sql: "INSERT INTO t SELECT s.a FROM s JOIN u ON s.u_id = u.id LEFT JOIN v x ON x.a = s.a AND x.b = u.b",
+			kind: ir.InsertSelect, keys: [][]string{{"id"}, {"a", "b"}}},
+		{name: "joined using", sql: "INSERT INTO t SELECT * FROM s JOIN u USING (id)", kind: ir.InsertSelect, keys: [][]string{{"id"}}},
+		{name: "unqualified condition", sql: "INSERT INTO t SELECT * FROM s JOIN u ON u_id = id", kind: ir.InsertQuery},
+		{name: "inequality", sql: "INSERT INTO t SELECT * FROM s JOIN u ON s.a < u.a", kind: ir.InsertQuery},
+		{name: "full join", sql: "INSERT INTO t SELECT * FROM s FULL JOIN u ON s.id = u.id", kind: ir.InsertQuery},
+		{name: "natural join", sql: "INSERT INTO t SELECT * FROM s NATURAL JOIN u", kind: ir.InsertQuery},
+		{name: "subquery", sql: "INSERT INTO t SELECT * FROM (SELECT * FROM s) q", kind: ir.InsertQuery},
+		{name: "several from entries", sql: "INSERT INTO t SELECT * FROM s, u", kind: ir.InsertQuery},
+		{name: "union", sql: "INSERT INTO t SELECT * FROM s UNION ALL SELECT * FROM u", kind: ir.InsertQuery},
+		{name: "cte", sql: "INSERT INTO t WITH c AS (SELECT * FROM s) SELECT * FROM c", kind: ir.InsertQuery},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			statement := ParseOne(tc.sql)
+			require.NotNil(t, statement.Insert)
+			assert.Equal(t, tc.kind, statement.Insert.Kind)
+			assert.Equal(t, tc.keys, statement.Insert.JoinKeys)
+		})
+	}
+
+	assert.Nil(t, ParseOne("UPDATE t SET a = 1").Insert, "only an INSERT has a source")
+}

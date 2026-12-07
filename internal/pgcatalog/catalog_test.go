@@ -224,6 +224,40 @@ func TestSizeKeepsBothMeasurements(t *testing.T) {
 	assert.EqualValues(t, -1, missing.ProdBytes)
 }
 
+// The preview row count is its live tuples, the planner estimate when the statistics miss the relation.
+func TestPreviewRows(t *testing.T) {
+	t.Parallel()
+
+	pre := loadFixture(t, 17, snapshot.SourcePreview)
+	pre.TableStats = []snapshot.TableStat{{RelID: relationOID(t, pre, "users"), LiveTup: 1234}}
+	for i := range pre.Relations {
+		if pre.Relations[i].Name == "events_default" {
+			pre.Relations[i].Tuples = -1
+		}
+	}
+	catalog, err := buildState(CatalogOptions{Pre: pre})
+	require.NoError(t, err)
+
+	assert.EqualValues(t, 1234, catalog.Resolve(name("users"), nil).PreviewRows, "the live tuples win")
+	assert.EqualValues(t, 500, catalog.Resolve(name("orders"), nil).PreviewRows, "reltuples without statistics")
+	assert.EqualValues(t, -1, catalog.Resolve(name("events_default"), nil).PreviewRows, "never analyzed")
+	assert.EqualValues(t, 200, catalog.Resolve(name("events"), nil).PreviewRows, "a partitioned parent sums the leaves it knows")
+	assert.EqualValues(t, -1, catalog.Resolve(name("nowhere"), nil).PreviewRows)
+}
+
+// relationOID is the OID of a relation of the snapshot.
+func relationOID(t *testing.T, s *snapshot.Snapshot, relation string) snapshot.OID {
+	t.Helper()
+
+	for _, rel := range s.Relations {
+		if rel.Namespace == testSchema && rel.Name == relation {
+			return rel.OID
+		}
+	}
+	require.Failf(t, "missing relation", "the snapshot has no %s", relation)
+	return 0
+}
+
 // P-02 and P-17
 func TestIndexLookups(t *testing.T) {
 	eachVersion(t, func(t *testing.T, catalog *State, _ int) {

@@ -44,6 +44,9 @@ type RelationInfo struct {
 	// PreviewBytes represent the relation size in bytes, or, for partitioned parent the sum of it children size.
 	// This is taken on the preview database.
 	PreviewBytes int64
+	// PreviewRows represent the relation live tuples, or, for partitioned parent the sum of it children rows.
+	// This is taken on the preview database, -1 if unavailable.
+	PreviewRows int64
 	// ProdBytes represent the relation size in bytes, or, for partitioned parent the sum of it children size.
 	// This is taken on the production database, -1 if unavailable.
 	ProdBytes int64
@@ -52,6 +55,11 @@ type RelationInfo struct {
 	ProdRows int64
 
 	key RelationKey
+}
+
+// UnknownRelation is a relation nothing holds under the name: every size and row count is unavailable.
+func UnknownRelation(name helper.FullRelationName) RelationInfo {
+	return RelationInfo{Name: name, PreviewRows: -1, ProdBytes: -1, ProdRows: -1}
 }
 
 // Exists reports whether the relation is found from the snapshot or the shadow overlay.

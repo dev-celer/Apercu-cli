@@ -34,11 +34,13 @@ func TestItemRouting(t *testing.T) {
 		{name: "relations not from prod", itemID: "S-02",
 			opts: CollectOptions{Source: SourceProd, PIT: PITPre}, expected: false},
 
-		// Activity statistics only mean something on production.
+		// Production carries the activity, the preview the live tuples DML row counts are projected with.
 		{name: "stats from prod", itemID: "S-17",
 			opts: CollectOptions{Source: SourceProd, PIT: PITPre}, expected: true},
-		{name: "stats never from preview", itemID: "S-17",
-			opts: CollectOptions{Source: SourcePreview, PIT: PITPre, ProdAvailable: false}, expected: false},
+		{name: "stats from preview", itemID: "S-17",
+			opts: CollectOptions{Source: SourcePreview, PIT: PITPre, ProdAvailable: true}, expected: true},
+		{name: "stats only before the migration", itemID: "S-17",
+			opts: CollectOptions{Source: SourcePreview, PIT: PITPost}, expected: false},
 
 		// Publications prefer production but fall back to the preview when there is no production snapshot coming.
 		{name: "publications from prod", itemID: "S-15",

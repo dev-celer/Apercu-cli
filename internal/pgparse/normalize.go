@@ -117,6 +117,7 @@ func normalizeNode(node *pg_query.Node, s ir.Statement) ir.Statement {
 		s.Command = "INSERT"
 		s.Relations = append(s.Relations, relationRef(n.InsertStmt.Relation))
 		s.Relations = append(s.Relations, queryRelations(n.InsertStmt.SelectStmt)...)
+		s.Insert = insertSource(n.InsertStmt)
 	case *pg_query.Node_UpdateStmt:
 		s.Command = "UPDATE"
 		s.Relations = append(s.Relations, relationRef(n.UpdateStmt.Relation))

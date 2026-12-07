@@ -185,9 +185,9 @@ func collectAndVerify(t *testing.T, db *sql.DB) {
 	})
 
 	t.Run("routing", func(t *testing.T) {
-		// The preview carries the schema, production carries the activity.
+		// The preview carries the schema and its live tuples, production carries the activity.
 		assert.True(t, preview.Has("S-02"))
-		assert.False(t, preview.Has("S-17"))
+		assert.True(t, preview.Has("S-17"))
 		assert.True(t, prod.Has("S-17"))
 		assert.False(t, prod.Has("S-02"))
 		assert.NotEmpty(t, prod.TableStats)

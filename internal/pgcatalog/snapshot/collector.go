@@ -28,6 +28,8 @@ const (
 	fromPreview sourcePolicy = iota
 	fromProd
 	fromProdPreferred
+	// fromBoth is captured on the preview and on production alike.
+	fromBoth
 )
 
 // pitPolicy is when an item is captured. Pre or post migration.
@@ -65,7 +67,7 @@ var items = []item{
 	{id: "S-14", source: fromPreview, pit: prePost, collect: collectCastsAndOperators},
 	{id: "S-15", source: fromProdPreferred, pit: preOnly, collect: collectPublications},
 	{id: "S-16", source: fromPreview, pit: preOnly, collect: collectSettings},
-	{id: "S-17", source: fromProd, pit: preOnly, collect: collectTableStats},
+	{id: "S-17", source: fromBoth, pit: preOnly, collect: collectTableStats},
 	{id: "S-18", source: fromPreview, pit: prePost, collect: collectRoles},
 	{id: "S-19", source: fromPreview, pit: prePost, collect: collectCollations},
 	{id: "S-20", source: fromPreview, pit: prePost, collect: collectTablespaces},
@@ -82,6 +84,8 @@ func (i item) wanted(opts CollectOptions) bool {
 		return opts.Source == SourceProd
 	case fromProdPreferred:
 		return opts.Source == SourceProd || !opts.ProdAvailable
+	case fromBoth:
+		return true
 	default:
 		return opts.Source == SourcePreview
 	}
