@@ -1,0 +1,37 @@
+# pgclassify
+
+Folder: `internal/pgclassify` (with `grade`, `stmt`, `prove`, `classifytest`; `rules`, `session`, `shadow` and `validate` have their own pages)
+
+## Purpose
+Turns the statements a migration actually ran into what production would suffer: for each statement, the locks it takes on each relation, the work it does under them, and how much that matters given production's size and traffic.
+
+## Boundaries
+- Reasons over the recorded statement sequence and the catalog. It never connects to a database.
+- Doesn't decide how warnings are presented or reconciled across runs.
+
+## Key ideas
+- **Walk in order, one statement at a time** (`AnalyzeWith`). For each statement:
+  1. [session](pgclassify-session.md) gives the context it ran under (transaction, search path, timeouts);
+  2. `stmt.View` resolves the names it uses;
+  3. [rules](pgclassify-rules.md) produce findings;
+  4. [shadow](pgclassify-shadow.md) records its effect;
+  5. [validate](pgclassify-validate.md) adds checks across findings.
+
+  Every statement sees the database as the earlier ones left it.
+- **Grade late, from production.** Rules leave levels unset. `levelGrading` maps each target to Workload × Traffic (see [pgcontract](pgcontract.md)) and keeps the highest level. If any target can't be graded, the whole finding stays ungraded, not underestimated. Created relations count as empty and cold. Config pins override the measurements.
+- **Traffic depends on the lock.** A lock that only blocks writers is graded on write traffic, one that blocks readers on read traffic.
+- **Locks last until the transaction ends.** Envelopes follow each lock to the end of its transaction group. V-08 (`held_locks.go`) flags relations held under a blocking lock while a later statement in the same transaction does heavy work.
+- **DML is projected.** Rows affected on the preview are scaled to production through the relation they come from (`dml_workload.go`). Only V-08 uses this.
+- `prove`: small self-contained proofs a rule can ask for. Do the existing CHECKs already imply a partition bound? How volatile is a DEFAULT?
+- `classifytest`: the oracle tests run the same SQL on real PostgreSQL 15–18 containers and compare the classifier's locks with what the server reports.
+
+## Decisions and traps
+- A statement the version gate refuses loses its findings, and the shadow doesn't apply it.
+- The shadow decides whether a statement "ran" from the classifier's own errors. The `Error` field of the proxy event is never read.
+- A multi-statement event only knows rows affected for its last statement, so `RowsAffected` is dropped for all of them.
+- V-01 (no `lock_timeout`) is dropped on relations the transaction already holds covered.
+
+## Where to start reading
+- `analyze.go`
+- `classifier.go`
+- `held_locks.go`
