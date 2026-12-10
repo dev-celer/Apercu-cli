@@ -278,10 +278,10 @@ func recorderOf(catalog *pgcatalog.Catalog) *pgcatalog.Recorder {
 	return pgcatalog.NewRecorder(catalog)
 }
 
-// SolvedFromState reports how many warnings of a finding, stored by the last run and gone from this one,
-// are rebuilt from the state file and counted as solved. A finding whose code was never registered counts none.
+// CarriedOverFromState reports how many warnings of a finding, stored by the last run and gone from this one,
+// are rebuilt from the state file and carried over. A finding whose code was never registered counts none.
 // The finding is graded Low and raised to WARN first, since only those become warnings.
-func SolvedFromState(t *testing.T, finding pgcontract.Finding) int {
+func CarriedOverFromState(t *testing.T, finding pgcontract.Finding) int {
 	t.Helper()
 
 	finding.Severity = pgcontract.SeverityWarn
@@ -295,6 +295,7 @@ func SolvedFromState(t *testing.T, finding pgcontract.Finding) int {
 	}
 	require.NotEmpty(t, dbState.LastWarnings, "test setup: %s produced no warning", finding.Code)
 
-	solved, _ := warning.NewWarningStore().ReconcileWarningsWithState(&dbState, nil)
-	return solved
+	store := warning.NewWarningStore()
+	store.ReconcileWarningsWithState(&dbState, nil)
+	return len(store.GetWarningsRaw())
 }

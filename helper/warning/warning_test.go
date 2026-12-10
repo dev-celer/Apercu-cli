@@ -223,10 +223,11 @@ func TestReconcile_KnownWarningNotCountedNew(t *testing.T) {
 	assert.True(t, ok, "warning must still be persisted")
 }
 
-func TestReconcile_SolvedNonIdempotent(t *testing.T) {
+func TestReconcile_NonIdempotentCarriedOverWhenAbsent(t *testing.T) {
 	t.Parallel()
 
-	// WAL warning is non-idempotent. It was present last run but is gone now.
+	// WAL warning is non-idempotent. It came from a migration that ran on an
+	// earlier run and is not run again, so its absence doesn't mean it's solved.
 	prev := NewWALSizeWarning(2*1024*1024*1024, 1024*1024*1024)
 	require.NotNil(t, prev)
 	require.False(t, prev.GetIsIdempotent())
@@ -234,20 +235,21 @@ func TestReconcile_SolvedNonIdempotent(t *testing.T) {
 	dbState := config.NewDatabaseState()
 	dbState.LastWarnings[prev.GetFullCode()] = mustState(t, prev)
 
-	store := NewWarningStore() // empty: warning no longer reproduced
+	store := NewWarningStore() // empty: warning not reproduced this run
 	solved, added := store.ReconcileWarningsWithState(&dbState, nil)
 
-	assert.Equal(t, 1, solved, "a disappeared non-idempotent warning is solved")
-	assert.Equal(t, 0, added)
-	assert.Empty(t, store.GetWarningsRaw(), "solved warning must not be re-added")
-	assert.Empty(t, dbState.LastWarnings, "solved warning must not be persisted again")
+	assert.Equal(t, 0, solved, "a non-idempotent warning is not solved by its absence")
+	assert.Equal(t, 0, added, "a carried-over warning is not new")
+	require.Len(t, store.GetWarningsRaw(), 1, "non-idempotent warning should be carried over")
+	_, ok := dbState.LastWarnings[prev.GetFullCode()]
+	assert.True(t, ok, "carried-over warning must be persisted")
 }
 
-func TestReconcile_IdempotentReAddedWhenAbsent(t *testing.T) {
+func TestReconcile_SolvedIdempotent(t *testing.T) {
 	t.Parallel()
 
-	// State file warning is idempotent. It was present last run; even if not
-	// reproduced this run it should be carried over (re-added & persisted).
+	// State file warning is idempotent: it is raised on every run while its
+	// cause is there. Present last run, gone now, so it is solved.
 	prev := NewStateFileWarning("/tmp/x")
 	require.True(t, prev.GetIsIdempotent())
 
@@ -257,11 +259,30 @@ func TestReconcile_IdempotentReAddedWhenAbsent(t *testing.T) {
 	store := NewWarningStore() // empty this run
 	solved, added := store.ReconcileWarningsWithState(&dbState, nil)
 
-	assert.Equal(t, 0, solved)
+	assert.Equal(t, 1, solved, "a disappeared idempotent warning is solved")
 	assert.Equal(t, 0, added)
-	require.Len(t, store.GetWarningsRaw(), 1, "idempotent warning should be carried over")
-	_, ok := dbState.LastWarnings[prev.GetFullCode()]
-	assert.True(t, ok, "carried-over warning must be persisted")
+	assert.Empty(t, store.GetWarningsRaw(), "solved warning must not be re-added")
+	assert.Empty(t, dbState.LastWarnings, "solved warning must not be persisted again")
+}
+
+func TestReconcile_IgnoredNonIdempotentFilteredOut(t *testing.T) {
+	t.Parallel()
+
+	prev := NewWALSizeWarning(2*1024*1024*1024, 1024*1024*1024)
+	require.NotNil(t, prev)
+	require.False(t, prev.GetIsIdempotent())
+
+	dbState := config.NewDatabaseState()
+	dbState.IgnoredWarnings[prev.GetFullCode()] = mustState(t, prev)
+	dbState.LastWarnings[prev.GetFullCode()] = mustState(t, prev)
+
+	store := NewWarningStore() // not reproduced: it would otherwise be carried over
+	solved, added := store.ReconcileWarningsWithState(&dbState, nil)
+
+	assert.Equal(t, 1, solved, "a reported warning that is now ignored is solved")
+	assert.Equal(t, 0, added)
+	assert.Empty(t, store.GetWarningsRaw(), "ignored non-idempotent warning must not be carried over")
+	assert.Empty(t, dbState.LastWarnings, "ignored warning must not be persisted")
 }
 
 func TestReconcile_IgnoredIdempotentFilteredOut(t *testing.T) {
@@ -279,7 +300,7 @@ func TestReconcile_IgnoredIdempotentFilteredOut(t *testing.T) {
 	solved, added := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Equal(t, 0, added)
-	assert.Equal(t, 0, solved)
+	assert.Equal(t, 0, solved, "an ignored warning never reported before is not solved")
 	assert.Empty(t, store.GetWarningsRaw(), "ignored idempotent warning must be filtered out")
 	_, ok := dbState.LastWarnings[w.GetFullCode()]
 	assert.False(t, ok, "ignored warning must not be persisted")

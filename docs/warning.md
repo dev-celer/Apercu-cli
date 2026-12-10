@@ -14,12 +14,11 @@ The channel for events the user should look at, from a missing env var to a lock
 - A warning must be rebuildable from its state payload. Each code registers a converter, through `init` or `RegisterFindingCodes`, and an unregistered code is dropped silently when the state is read back.
 - **Idempotent** means the warning comes back on every run for as long as its cause is there.
   - Config, seeding and explain warnings are idempotent. Missing from this run means solved.
-  - Findings, rewrite and WAL warnings are not. They come from migrations that run once on the preview branch, so they are kept across later runs until the preview is reset.
-- `ignored_warnings` is written by GitHub Action. The CLI only reads it.
+  - Findings, rewrite and WAL warnings are not. They come from migrations that run once on the preview branch, so they are carried over across later runs until the preview is reset (`reset` starts from an empty state).
+- `ignored_warnings` is written by GitHub Action. The CLI only reads it. An ignored warning is neither reported, carried over, nor written back to `last_warnings`, whatever its idempotency. One that was in `last_warnings` counts as solved.
 - `warning_interface` exists only so `pgcontract` can reference `Warning` without importing this package.
 
 ## Decisions and traps
-- `ReconcileWarningsWithState` currently does the opposite of the idempotency rule above, and its tests (`TestReconcile_*`) lock that in. Missing non-idempotent warnings are counted solved and dropped. Missing idempotent ones are carried over. Ignored non-idempotent warnings are kept.
 - The analysis core imports this package to register its codes (`validate`, `rules/engine`), so the dependency points from the core to the reporting layer.
 - The `solved` and `added` counts returned by reconciliation are thrown away by `preview`.
 

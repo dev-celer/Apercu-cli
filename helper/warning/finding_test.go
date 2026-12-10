@@ -156,8 +156,11 @@ func TestReconcile_FindingIgnoredPerRelation(t *testing.T) {
 	}
 
 	solved, added := store.ReconcileWarningsWithState(&dbState, nil)
-	assert.Equal(t, 1, solved, "the ignored, non-idempotent warning is counted as solved")
-	assert.Equal(t, 2, added, "users is new, orders is re-added as new")
+	assert.Equal(t, 1, solved, "orders was reported last run and is now ignored")
+	assert.Equal(t, 1, added, "users is new")
+	assert.Equal(t, []Warning{users}, store.GetWarningsRaw(), "only orders is filtered out")
 	_, ok := dbState.LastWarnings[users.GetFullCode()]
 	assert.True(t, ok, "ignoring orders must not affect users")
+	_, ok = dbState.LastWarnings[orders.GetFullCode()]
+	assert.False(t, ok, "ignored orders must not be persisted")
 }

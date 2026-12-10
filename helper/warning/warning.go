@@ -152,7 +152,9 @@ func (s *WarningStore) GetWarnings() []Warning {
 }
 
 // ReconcileWarningsWithState will read previous warnings, ignored warnings from state.
-// Filter out the ignored warnings, count the solved / new warnings and add the last warnings that are not idempotent.
+// Filter out the ignored warnings, count the solved / new warnings and carry over the last warnings that are not idempotent.
+// An idempotent warning comes back on every run while its cause is there, so one missing from this run is solved.
+// A non-idempotent warning comes from a migration that ran once on the preview, so it is kept until the preview is reset.
 // It will also mutate the state to replace the last warnings by current warnings
 func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, prodMetrics *metrics.DatabaseMetrics) (solved, added int) {
 	solved = 0
@@ -161,25 +163,18 @@ func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, p
 		return
 	}
 
-	// Filter out ignored warning from the present warnings
+	// Filter out ignored warnings from the present warnings, whatever their idempotency
 	s.Warnings = slices.DeleteFunc(s.Warnings, func(w Warning) bool {
-		// Check if warning is present in state ignored warnings
 		_, ignored := state.IgnoredWarnings[w.GetFullCode()]
-
 		if !ignored {
-			// If warning is not present in ignored, keep it
 			return false
 		}
 
-		// If warning was ignored, is not idempotent and is still present, preserve the warning
-		if !w.GetIsIdempotent() {
-			// If present in last warning, consider the last one as solved and remove it from the last warning map so it can be considered as new
+		// If reported last run, the ignore solves it
+		if _, last := state.LastWarnings[w.GetFullCode()]; last {
 			delete(state.LastWarnings, w.GetFullCode())
 			solved++
-			return false
 		}
-
-		// Else if warning is idempotent, filter out ignored keys
 		return true
 	})
 
@@ -196,16 +191,16 @@ func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, p
 		delete(state.LastWarnings, w.GetFullCode())
 	}
 
-	// Handle the remaining warnings from last run
+	// Handle the remaining warnings from last run, the ones this run didn't reproduce
 	s.rawStateWarnings = state.LastWarnings
 	for _, w := range s.PopulateRawStateWarnings(prodMetrics) {
-		// If warning is not idempotent, consider as solved
-		if !w.GetIsIdempotent() {
+		// If warning is now ignored, or idempotent so its cause is gone: consider as solved
+		if _, ignored := state.IgnoredWarnings[w.GetFullCode()]; ignored || w.GetIsIdempotent() {
 			solved++
 			continue
 		}
 
-		// Else, add it to the warnings
+		// Else, carry it over
 		s.AddWarning(w)
 	}
 

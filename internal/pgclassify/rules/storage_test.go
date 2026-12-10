@@ -197,7 +197,7 @@ func TestMoveAllInTablespaceRebuiltFromState(t *testing.T) {
 			for _, target := range finding.Targets {
 				relations[target.Relation.String()] = true
 			}
-			assert.Equal(t, max(len(relations), 1), classifytest.SolvedFromState(t, finding),
+			assert.Equal(t, max(len(relations), 1), classifytest.CarriedOverFromState(t, finding),
 				"each relation's warning is rebuilt from the state file")
 		})
 	}

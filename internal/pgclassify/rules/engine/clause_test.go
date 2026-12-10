@@ -88,7 +88,7 @@ func TestClauseGate(t *testing.T) {
 	assert.True(t, clause{}.accepts(pgcontract.Version15), "the zero range accepts every version")
 }
 
-// Every row of the clause table is registered, so a warning stored by the last run is rebuilt and counted as solved.
+// Every row of the clause table is registered, so a warning stored by the last run is rebuilt and carried over.
 func TestClauseCodesRebuiltFromState(t *testing.T) {
 	t.Parallel()
 
@@ -101,7 +101,8 @@ func TestClauseCodesRebuiltFromState(t *testing.T) {
 			dbState.LastWarnings[w.GetFullCode()] = state
 		}
 
-		solved, _ := warning.NewWarningStore().ReconcileWarningsWithState(&dbState, nil)
-		assert.Equalf(t, 1, solved, "%s is not registered", code)
+		store := warning.NewWarningStore()
+		store.ReconcileWarningsWithState(&dbState, nil)
+		assert.Lenf(t, store.GetWarningsRaw(), 1, "%s is not registered", code)
 	}
 }

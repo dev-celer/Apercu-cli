@@ -898,6 +898,6 @@ func TestValidationCodesRebuiltFromState(t *testing.T) {
 	codes := []pgcontract.Code{validate.QueueRiskCode, validate.GateCode, validate.NullableKeyCode,
 		validate.MaintenanceStatementCode, validate.IndexRenameCode, validate.PartitionOfCode, validate.ExtensionScriptCode}
 	for _, code := range codes {
-		assert.Equalf(t, 1, classifytest.SolvedFromState(t, pgcontract.Finding{Code: code}), "%s is not registered", code)
+		assert.Equalf(t, 1, classifytest.CarriedOverFromState(t, pgcontract.Finding{Code: code}), "%s is not registered", code)
 	}
 }
