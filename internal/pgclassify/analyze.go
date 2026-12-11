@@ -79,19 +79,14 @@ type source struct {
 	rowsAffected int64
 }
 
-// parseEvents parse every event into its statements, each one tagged with the cycle it ran under.
-//
-// The rows affected are only kept for an event holding one statement: the command tag is the last statement's.
+// parseEvents parse every event into its statements, each one tagged with the cycle it ran under and the rows it touched.
 func parseEvents(events []pgcontract.QueryEvent) []source {
 	var intake []source
 	for _, event := range events {
 		parsed := pgparse.Parse(event.SQL)
-		rowsAffected := int64(-1)
-		if len(parsed) == 1 {
-			rowsAffected = event.RowsAffected
-		}
-		for _, statement := range parsed {
-			intake = append(intake, source{statement: statement, cycle: event.Cycle, rowsAffected: rowsAffected})
+		rows := eventRows(parsed, event)
+		for i, statement := range parsed {
+			intake = append(intake, source{statement: statement, cycle: event.Cycle, rowsAffected: rows[i]})
 		}
 	}
 	return intake

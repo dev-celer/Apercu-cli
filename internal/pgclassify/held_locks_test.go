@@ -192,6 +192,12 @@ func hotOrdersMillionRows(t *testing.T) func(prod *snapshot.Snapshot) {
 	}
 }
 
+// failed is an event the server stopped with an error.
+func failed(event pgcontract.QueryEvent) pgcontract.QueryEvent {
+	event.Error = "division by zero"
+	return event
+}
+
 // heldDuring is the V-08 findings of a statement run while the transaction holds orders under ACCESS EXCLUSIVE.
 func heldDuring(catalog *pgcatalog.Catalog, statement pgcontract.QueryEvent) (pgcontract.MigrationAnalysis, []pgcontract.Finding) {
 	analysis := pgclassify.Analyze(catalog, classifytest.Apart(
@@ -207,7 +213,7 @@ func TestHeldLockExposureDML(t *testing.T) {
 	t.Parallel()
 
 	analysis, held := heldDuring(classifytest.ProdCatalog(t, hotOrdersMillionRows(t)),
-		classifytest.EventRows("UPDATE users SET email = lower(email)", 500))
+		classifytest.EventTags("UPDATE users SET email = lower(email)", "UPDATE 500"))
 
 	require.Len(t, held, 1)
 	finding := held[0]
@@ -228,22 +234,28 @@ func TestHeldLockExposureDMLWorkload(t *testing.T) {
 		event pgcontract.QueryEvent
 		level pgcontract.Level // LevelUnset for no finding.
 	}{
-		{"update projected", classifytest.EventRows("UPDATE users SET email = lower(email) WHERE id < 5", 5), small},
-		{"delete projected", classifytest.EventRows("DELETE FROM users", 500), large},
-		{"insert values as is", classifytest.EventRows("INSERT INTO users (id) VALUES (1)", 500_000), large},
-		{"few inserted values", classifytest.EventRows("INSERT INTO users (id) VALUES (1)", 500), small},
-		{"copy as is", classifytest.EventRows("COPY users FROM STDIN", 500_000), large},
-		{"insert select projected on its relation", classifytest.EventRows("INSERT INTO users (id) SELECT id + 1000 FROM users", 500), large},
-		{"insert select joined on a unique key", classifytest.EventRows(
-			"INSERT INTO users (id) SELECT o.id FROM orders o JOIN users u ON u.id = o.user_id", 500), large},
-		{"insert select joined on a non-unique key", classifytest.EventRows(
-			"INSERT INTO users (id) SELECT u.id FROM users u JOIN orders o ON o.user_id = u.id", 500), pgcontract.LevelUnset},
-		{"insert select aggregate", classifytest.EventRows("INSERT INTO users (id) SELECT max(id) + 1 FROM users", 1), small},
-		{"insert select of a set operation", classifytest.EventRows(
-			"INSERT INTO users (id) SELECT id FROM users UNION SELECT id FROM orders", 500), pgcontract.LevelUnset},
-		{"rows unknown", classifytest.EventRows("DELETE FROM users", -1), pgcontract.LevelUnset},
-		{"no row touched", classifytest.EventRows("DELETE FROM users", 0), pgcontract.LevelUnset},
-		{"rows of a several statement event", classifytest.EventRows("DELETE FROM users; SELECT 1", 500), pgcontract.LevelUnset},
+		{"update projected", classifytest.EventTags("UPDATE users SET email = lower(email) WHERE id < 5", "UPDATE 5"), small},
+		{"delete projected", classifytest.EventTags("DELETE FROM users", "DELETE 500"), large},
+		{"insert values as is", classifytest.EventTags("INSERT INTO users (id) VALUES (1)", "INSERT 0 500000"), large},
+		{"few inserted values", classifytest.EventTags("INSERT INTO users (id) VALUES (1)", "INSERT 0 500"), small},
+		{"copy as is", classifytest.EventTags("COPY users FROM STDIN", "COPY 500000"), large},
+		{"insert select projected on its relation", classifytest.EventTags("INSERT INTO users (id) SELECT id + 1000 FROM users", "INSERT 0 500"), large},
+		{"insert select joined on a unique key", classifytest.EventTags(
+			"INSERT INTO users (id) SELECT o.id FROM orders o JOIN users u ON u.id = o.user_id", "INSERT 0 500"), large},
+		{"insert select joined on a non-unique key", classifytest.EventTags(
+			"INSERT INTO users (id) SELECT u.id FROM users u JOIN orders o ON o.user_id = u.id", "INSERT 0 500"), pgcontract.LevelUnset},
+		{"insert select aggregate", classifytest.EventTags("INSERT INTO users (id) SELECT max(id) + 1 FROM users", "INSERT 0 1"), small},
+		{"insert select of a set operation", classifytest.EventTags(
+			"INSERT INTO users (id) SELECT id FROM users UNION SELECT id FROM orders", "INSERT 0 500"), pgcontract.LevelUnset},
+		{"rows unknown", classifytest.Event("DELETE FROM users"), pgcontract.LevelUnset},
+		{"no row touched", classifytest.EventTags("DELETE FROM users", "DELETE 0"), pgcontract.LevelUnset},
+		{"statement of a several statement event", classifytest.EventTags("DELETE FROM users; SELECT 1", "DELETE 500", "SELECT 1"), large},
+		{"comment only statement gets no result", classifytest.EventTags("DELETE FROM users; /* done */; SELECT 1", "DELETE 500", "SELECT 1"), large},
+		{"statement completed before an error", failed(classifytest.EventTags("DELETE FROM users; SELECT 1 / 0", "DELETE 500")), large},
+		{"tag of another command", classifytest.EventTags("DELETE FROM users", "UPDATE 500"), pgcontract.LevelUnset},
+		{"results out of line", classifytest.EventTags("DELETE FROM users; SELECT 1", "SELECT 1", "DELETE 500"), pgcontract.LevelUnset},
+		{"result missing without an error", classifytest.EventTags("DELETE FROM users; SELECT 1", "DELETE 500"), pgcontract.LevelUnset},
+		{"failing statement has a result", failed(classifytest.EventTags("DELETE FROM users", "DELETE 500")), pgcontract.LevelUnset},
 	}
 	catalog := classifytest.ProdCatalog(t, hotOrdersMillionRows(t))
 	for _, test := range tests {
@@ -268,7 +280,7 @@ func TestHeldLockExposureDMLWithoutProductionRows(t *testing.T) {
 		hotOrdersMillionRows(t)(prod)
 		prod.TableStats = slices.DeleteFunc(prod.TableStats, func(stat snapshot.TableStat) bool { return stat.Name == "users" })
 	}
-	_, held := heldDuring(classifytest.ProdCatalog(t, tune), classifytest.EventRows("DELETE FROM users", 500))
+	_, held := heldDuring(classifytest.ProdCatalog(t, tune), classifytest.EventTags("DELETE FROM users", "DELETE 500"))
 
 	require.Len(t, held, 1)
 	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadSmall, pgcontract.TrafficHot), held[0].Level, "the preview rows as they are")

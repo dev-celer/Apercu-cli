@@ -207,9 +207,13 @@ func Event(sql string) pgcontract.QueryEvent {
 	return pgcontract.QueryEvent{SQL: sql}
 }
 
-// EventRows is one proxy event whose command tag reported the rows it touched.
-func EventRows(sql string, rows int64) pgcontract.QueryEvent {
-	return pgcontract.QueryEvent{SQL: sql, RowsAffected: rows}
+// EventTags is one proxy event whose statements the server answered with these command tags, in order.
+func EventTags(sql string, tags ...string) pgcontract.QueryEvent {
+	event := pgcontract.QueryEvent{SQL: sql}
+	for _, tag := range tags {
+		event.Results = append(event.Results, pgcontract.ResultOf(tag))
+	}
+	return event
 }
 
 // Cycle stamps one protocol cycle on a run of events, which is what one client message becomes.

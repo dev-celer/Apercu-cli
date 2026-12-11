@@ -4,8 +4,6 @@ import (
 	"apercu-cli/internal/pgcontract"
 	"fmt"
 	"os"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -37,8 +35,9 @@ type pendingEvent struct {
 	suspended bool
 	// simple marks SQL that arrived as a Query message.
 	simple bool
-	tag    string
-	err    string
+	// tags is one CommandComplete tag per statement the server completed, in order.
+	tags []string
+	err  string
 }
 
 func newConnState() *connState {
@@ -107,18 +106,19 @@ func (s *connState) resume(portal string) *pendingEvent {
 // reportable is used on a statement whose cycle completed.
 // it answers if it ran at any point, and so, if it should be reported or not.
 func (p *pendingEvent) reportable() bool {
-	return p.simple || p.tag != "" || p.err != "" || p.suspended
+	return p.simple || len(p.tags) > 0 || p.err != "" || p.suspended
 }
 
 // event return the output event that the proxy should emit.
 func (p *pendingEvent) event() pgcontract.QueryEvent {
 	ev := pgcontract.QueryEvent{
-		SQL:          p.sql,
-		StartedAt:    p.start,
-		Cycle:        p.cycle,
-		CommandTag:   p.tag,
-		Error:        p.err,
-		RowsAffected: parseRowsAffected(p.tag),
+		SQL:       p.sql,
+		StartedAt: p.start,
+		Cycle:     p.cycle,
+		Error:     p.err,
+	}
+	for _, tag := range p.tags {
+		ev.Results = append(ev.Results, pgcontract.ResultOf(tag))
 	}
 	return ev
 }
@@ -268,14 +268,14 @@ func (s *connState) observeUpstream(msg pgproto3.BackendMessage) []pgcontract.Qu
 		if pending == nil {
 			return nil
 		}
-		pending.tag = string(m.CommandTag)
+		pending.tags = append(pending.tags, string(m.CommandTag))
 
 		if !pending.simple {
 			// in extended protocol, one Execute is one statement, so it is finished and reportable on its own.
 			s.pending = append(s.pending[:index], s.pending[index+1:]...)
 			return []pgcontract.QueryEvent{pending.event()}
 		}
-		// A simple Query gets a CommandComplete for each of its statements, so it waits for its ReadyForQuery.
+		// A simple Query gets a CommandComplete for each of its statements, so it keeps every tag and waits for its ReadyForQuery.
 
 	case *pgproto3.PortalSuspended:
 		// An Execute carrying a row limit returns its batch and leaves the portal open.
@@ -310,19 +310,4 @@ func (s *connState) observeUpstream(msg pgproto3.BackendMessage) []pgcontract.Qu
 		})
 	}
 	return nil
-}
-
-func parseRowsAffected(tag string) int64 {
-	if tag == "" {
-		return -1
-	}
-	parts := strings.Fields(tag)
-	if len(parts) == 0 {
-		return -1
-	}
-	n, err := strconv.ParseInt(parts[len(parts)-1], 10, 64)
-	if err != nil {
-		return -1
-	}
-	return n
 }

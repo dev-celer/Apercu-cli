@@ -28,7 +28,7 @@ Turns the statements a migration actually ran into what production would suffer:
 ## Decisions and traps
 - A statement the version gate refuses loses its findings, and the shadow doesn't apply it.
 - The shadow decides whether a statement "ran" from the classifier's own errors. The `Error` field of the proxy event is never read.
-- A multi-statement event only knows rows affected for its last statement, so `RowsAffected` is dropped for all of them.
+- Rows affected are matched to the statements of an event in order (`event_rows.go`). A statement reporting rows (DML, SELECT, COPY, CREATE TABLE AS) must get a tag with its verb, any other one a tag without a count. When the results don't line up (count, order or verb), every statement of the event loses its rows instead of being graded on another one's.
 - V-01 (no `lock_timeout`) is dropped on relations the transaction already holds covered.
 
 ## Where to start reading

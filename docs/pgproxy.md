@@ -3,7 +3,7 @@
 Folder: `pgproxy` (its own binary and Docker image)
 
 ## Purpose
-A transparent PostgreSQL wire-protocol proxy between the migration tool and the preview. It writes one JSON `QueryEvent` per executed statement to stdout: SQL, protocol cycle, command tag, rows affected, error.
+A transparent PostgreSQL wire-protocol proxy between the migration tool and the preview. It writes one JSON `QueryEvent` per event to stdout: SQL, protocol cycle, error, and one result (command tag, rows affected) per completed statement.
 
 ## Boundaries
 - Observes, never alters. Bytes go through untouched. Only the SQL text in the emitted event is cleaned up (leading comments stripped, whitespace collapsed outside quotes).
@@ -14,6 +14,7 @@ A transparent PostgreSQL wire-protocol proxy between the migration tool and the 
 - An event is published only once the server has finished with it: at `CommandComplete` for extended, at `ReadyForQuery` for simple (which gets one `CommandComplete` per statement). Events that never ran aren't reported.
 - **Cycle** numbers the request/`ReadyForQuery` exchanges. Downstream, it is how statements sharing one implicit transaction are grouped.
 - Suspended portals (`Execute` with a row limit) are held until resumed, or until the transaction is no longer open.
+- `Results` holds one entry per `CommandComplete`, in execution order. The server stops a multi-statement `Query` at its first error, so the failing statement and the ones after it have no entry, and empty statements (`;;`) never get one.
 - `RowsAffected` comes from the command tag, `-1` when it has none.
 
 ## Decisions and traps

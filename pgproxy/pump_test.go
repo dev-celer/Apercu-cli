@@ -35,7 +35,7 @@ func TestSimpleQueryOneStatement(t *testing.T) {
 
 	require.Len(t, events, 1)
 	assert.Equal(t, "ALTER TABLE t ADD COLUMN a int", events[0].SQL)
-	assert.Equal(t, "ALTER TABLE", events[0].CommandTag)
+	assert.Equal(t, []pgcontract.StatementResult{{CommandTag: "ALTER TABLE", RowsAffected: -1}}, events[0].Results)
 }
 
 // Validate extended protocol pipeline.
@@ -62,8 +62,9 @@ func TestPipelinedExecutes(t *testing.T) {
 	require.Len(t, events, 3, "every statement of the batch is reported, not just the last")
 	assert.Equal(t, "UPDATE a SET x = 1", events[0].SQL)
 	assert.Equal(t, "UPDATE c SET x = 3", events[2].SQL)
-	assert.Equal(t, int64(1), events[0].RowsAffected)
-	assert.Equal(t, int64(3), events[2].RowsAffected)
+	assert.Equal(t, []pgcontract.StatementResult{{CommandTag: "UPDATE 1", RowsAffected: 1}}, events[0].Results,
+		"one Execute is one statement, so one result")
+	assert.Equal(t, []pgcontract.StatementResult{{CommandTag: "UPDATE 3", RowsAffected: 3}}, events[2].Results)
 
 	for _, ev := range events {
 		assert.Equal(t, events[0].Cycle, ev.Cycle, "one Sync, so one implicit transaction")
@@ -135,7 +136,7 @@ func TestPortalInterleaved(t *testing.T) {
 
 	require.Len(t, fromQ, 1, "q completed, so q is what is published")
 	assert.Equal(t, "UPDATE users SET seen = now()", fromQ[0].SQL)
-	assert.Equal(t, "UPDATE 3", fromQ[0].CommandTag)
+	assert.Equal(t, "UPDATE 3", fromQ[0].Results[0].CommandTag)
 
 	drive(state, &pgproto3.Execute{Portal: "p", MaxRows: 100}, &pgproto3.Sync{})
 	fromP := drive(state,
@@ -145,7 +146,7 @@ func TestPortalInterleaved(t *testing.T) {
 
 	require.Len(t, fromP, 1, "p is published once, when it finishes")
 	assert.Equal(t, "SELECT * FROM orders FOR UPDATE", fromP[0].SQL)
-	assert.Equal(t, "SELECT 150", fromP[0].CommandTag)
+	assert.Equal(t, "SELECT 150", fromP[0].Results[0].CommandTag)
 }
 
 func TestAQueryAheadOfAPipeline(t *testing.T) {
@@ -172,7 +173,7 @@ func TestAQueryAheadOfAPipeline(t *testing.T) {
 	)
 	require.Len(t, fromPipeline, 1)
 	assert.Equal(t, "UPDATE a SET x = 1", fromPipeline[0].SQL)
-	assert.Equal(t, int64(7), fromPipeline[0].RowsAffected)
+	assert.Equal(t, int64(7), fromPipeline[0].Results[0].RowsAffected)
 }
 
 func TestTwoPipelineQueuedAtOnce(t *testing.T) {
@@ -201,7 +202,7 @@ func TestTwoPipelineQueuedAtOnce(t *testing.T) {
 	)
 	require.Len(t, second, 1, "and the second is still there to be completed")
 	assert.Equal(t, "UPDATE b SET x = 2", second[0].SQL)
-	assert.Equal(t, int64(2), second[0].RowsAffected)
+	assert.Equal(t, int64(2), second[0].Results[0].RowsAffected)
 	assert.NotEqual(t, first[0].Cycle, second[0].Cycle)
 }
 
@@ -242,7 +243,30 @@ func TestMultiStatementQueryIsOneEvent(t *testing.T) {
 
 	require.Len(t, events, 1, "the message is split by the intake, not by the proxy")
 	assert.Equal(t, "BEGIN; ALTER TABLE t ADD COLUMN a int; COMMIT", events[0].SQL)
-	assert.Equal(t, "COMMIT", events[0].CommandTag)
+	assert.Equal(t, []pgcontract.StatementResult{
+		{CommandTag: "BEGIN", RowsAffected: -1},
+		{CommandTag: "ALTER TABLE", RowsAffected: -1},
+		{CommandTag: "COMMIT", RowsAffected: -1},
+	}, events[0].Results, "every statement keeps its own tag")
+}
+
+func TestMultiStatementQueryKeepsEachRowCount(t *testing.T) {
+	state := newConnState()
+
+	observeClient(&pgproto3.Query{String: "UPDATE a SET x = 1; DELETE FROM b; INSERT INTO c VALUES (1), (2)"}, state)
+	events := drive(state,
+		&pgproto3.CommandComplete{CommandTag: []byte("UPDATE 42")},
+		&pgproto3.CommandComplete{CommandTag: []byte("DELETE 7")},
+		&pgproto3.CommandComplete{CommandTag: []byte("INSERT 0 2")},
+		&pgproto3.ReadyForQuery{TxStatus: 'I'},
+	)
+
+	require.Len(t, events, 1)
+	assert.Equal(t, []pgcontract.StatementResult{
+		{CommandTag: "UPDATE 42", RowsAffected: 42},
+		{CommandTag: "DELETE 7", RowsAffected: 7},
+		{CommandTag: "INSERT 0 2", RowsAffected: 2},
+	}, events[0].Results)
 }
 
 func TestMultiStatementQueryAborted(t *testing.T) {
@@ -258,6 +282,8 @@ func TestMultiStatementQueryAborted(t *testing.T) {
 	require.Len(t, events, 1)
 	assert.Equal(t, "BEGIN; ALTER TABLE nope ADD COLUMN a int; COMMIT", events[0].SQL)
 	assert.Equal(t, `relation "nope" does not exist`, events[0].Error)
+	assert.Equal(t, []pgcontract.StatementResult{{CommandTag: "BEGIN", RowsAffected: -1}}, events[0].Results,
+		"the statement that failed and the ones after it never completed")
 }
 
 func TestTwoQueriesQueuedAtOnce(t *testing.T) {
@@ -273,7 +299,10 @@ func TestTwoQueriesQueuedAtOnce(t *testing.T) {
 	)
 	require.Len(t, first, 1, "the first ReadyForQuery closes only the first Query")
 	assert.Equal(t, "BEGIN; ALTER TABLE a ADD COLUMN z int", first[0].SQL)
-	assert.Equal(t, "ALTER TABLE", first[0].CommandTag)
+	assert.Equal(t, []pgcontract.StatementResult{
+		{CommandTag: "BEGIN", RowsAffected: -1},
+		{CommandTag: "ALTER TABLE", RowsAffected: -1},
+	}, first[0].Results)
 
 	second := drive(state,
 		&pgproto3.CommandComplete{CommandTag: []byte("COMMIT")},
@@ -282,6 +311,6 @@ func TestTwoQueriesQueuedAtOnce(t *testing.T) {
 
 	require.Len(t, second, 1, "the second Query is published by its own ReadyForQuery")
 	assert.Equal(t, "COMMIT", second[0].SQL)
-	assert.Equal(t, "COMMIT", second[0].CommandTag)
+	assert.Equal(t, "COMMIT", second[0].Results[0].CommandTag)
 	assert.NotEqual(t, first[0].Cycle, second[0].Cycle)
 }

@@ -171,6 +171,26 @@ func TestMultiStatementQueryReportsTheError(t *testing.T) {
 	require.Len(t, events, 1)
 	assert.Equal(t, "CREATE TABLE good (id int); ALTER TABLE nope ADD COLUMN x int; DROP TABLE good", events[0].SQL)
 	assert.Contains(t, events[0].Error, "nope")
+	assert.Equal(t, []pgcontract.StatementResult{{CommandTag: "CREATE TABLE", RowsAffected: -1}}, events[0].Results,
+		"the server stops at the error, so only the statements before it have a result")
+}
+
+func TestMultiStatementQueryReportsEachResult(t *testing.T) {
+	addr, sink := startProxy(t)
+	c := dial(t, addr)
+
+	sql := "CREATE TABLE t (id int);; INSERT INTO t SELECT generate_series(1, 5); UPDATE t SET id = id + 1 WHERE id > 2; ; DELETE FROM t WHERE id = 6"
+	c.send(&pgproto3.Query{String: sql})
+	c.readCycles(1)
+
+	events := sink.events(t)
+	require.Len(t, events, 1)
+	assert.Equal(t, []pgcontract.StatementResult{
+		{CommandTag: "CREATE TABLE", RowsAffected: -1},
+		{CommandTag: "INSERT 0 5", RowsAffected: 5},
+		{CommandTag: "UPDATE 3", RowsAffected: 3},
+		{CommandTag: "DELETE 1", RowsAffected: 1},
+	}, events[0].Results, "one result per statement in order, the empty statements have none")
 }
 
 func TestPipelineSharesOneCycle(t *testing.T) {
