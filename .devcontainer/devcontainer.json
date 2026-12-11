@@ -19,7 +19,8 @@
       "moby": false
     },
     "ghcr.io/devcontainers/features/node:1": {},
-    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {},
+    "ghcr.io/jsburckhardt/devcontainer-features/rtk:1": {}
   },
 
   "mounts": [
@@ -28,6 +29,7 @@
     "source=go-build-cache-${devcontainerId},target=/home/vscode/.cache/go-build,type=volume",
     "source=jetbrains-cache-${devcontainerId},target=/home/vscode/.cache/JetBrains,type=volume",
     "source=/var/lib/devbox/ssh-agent,target=/home/vscode/.ssh-agent,type=bind",
+    "source=/var/lib/devbox/CLAUDE.md,target=/home/vscode/.claude/CLAUDE.md,type=bind",
     "source=tmp-${devcontainerId},target=/home/vscode/.tmp,type=volume"
   ],
 
