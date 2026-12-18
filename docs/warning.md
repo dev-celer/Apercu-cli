@@ -10,7 +10,7 @@ The channel for events the user should look at, from a missing env var to a lock
 - Doesn't decide severity for classifier findings. `FindingWarning` is an adapter over a graded `pgcontract.Finding`, and only `WARN` findings with a decided level get through.
 
 ## Key ideas
-- **Full code** = `CODE.key` (for example `V-01.public_users`) is a warning's identity across runs. It is what `last_warnings` and `ignored_warnings` are keyed by, so a classifier finding becomes one warning per relation it targets. That lets each relation be ignored separately.
+- **Full code** = `CODE.key` (for example `V-01.public.users`) is a warning's identity across runs. It is what `last_warnings` and `ignored_warnings` are keyed by, so a classifier finding becomes one warning per relation it targets. That lets each relation be ignored separately.
 - A warning must be rebuildable from its state payload. Each code registers a converter, through `init` or `RegisterFindingCodes`, and an unregistered code is dropped silently when the state is read back.
 - **Idempotent** means the warning comes back on every run for as long as its cause is there.
   - Config, seeding and explain warnings are idempotent. Missing from this run means solved.
