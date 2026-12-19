@@ -31,6 +31,8 @@ func TestGradingThresholds(t *testing.T) {
 		{Schema: "public", Table: "events"}:  {Traffic: &hot},
 		{Schema: "public", Table: "archive"}: {Traffic: &cold, Workload: &small},
 	}, thresholds.Relations)
+	assert.Equal(t, grade.Defaults{Rows: pgcontract.WorkloadHuge, Bytes: defaults.Defaults.Bytes, Traffic: pgcontract.TrafficHot}, thresholds.Defaults,
+		"an omitted default keeps its built-in value")
 }
 
 func TestGradingThresholds_Defaults(t *testing.T) {
@@ -53,6 +55,7 @@ func TestGradingThresholds_Invalid(t *testing.T) {
 		"unqualified pin":     "relations: { events: { traffic: hot } }",
 		"unknown traffic pin": "relations: { public.events: { traffic: lukewarm } }",
 		"unknown size unit":   "workload: { bytes: { small: 10GB } }",
+		"unknown default":     "defaults: { traffic: lukewarm }",
 	}
 	for name, source := range tests {
 		t.Run(name, func(t *testing.T) {

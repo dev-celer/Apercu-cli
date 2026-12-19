@@ -40,6 +40,7 @@ func TestLevelGradingCreatedRelation(t *testing.T) {
 	addColumn := classifytest.FindingOf(t, analysis.Statements[2], "R-AT-ADDCOL")
 	assert.Equal(t, pgcontract.LevelUnset, addColumn.Level)
 	assert.Equal(t, pgcontract.SeverityInfo, addColumn.Severity)
+	assert.Equal(t, pgcontract.GradingSourceProd, addColumn.GradingSource, "a size-independent grade counts as production")
 }
 
 func TestShadowCatalogInAnalyze(t *testing.T) {
@@ -93,8 +94,10 @@ func TestLevelGradingPerFinding(t *testing.T) {
 	pgclassify.LevelGrading(state, grade.Default(), findings)
 
 	assert.Equal(t, pgcontract.LevelHigh, findings[0].Level)
+	assert.Equal(t, pgcontract.GradingSourceUnset, findings[0].GradingSource, "a level the rule decided is not graded")
 	assert.Equal(t, pgcontract.LevelUnset, findings[1].Level)
 	assert.Equal(t, pgcontract.SeverityInfo, findings[1].Severity, "a scan of an empty table is information, not a warning")
+	assert.Equal(t, pgcontract.GradingSourceProd, findings[1].GradingSource)
 }
 
 // largeHotUsers makes users a large table, read 500 times and written 20 times per second, and orders a cold one.
@@ -115,8 +118,14 @@ func largeHotUsers(t *testing.T) func(prod *snapshot.Snapshot) {
 // graded is the one statement of sql, analysed end to end so its findings are graded.
 func graded(t *testing.T, catalog *pgcatalog.Catalog, sql string) pgcontract.StatementAnalysis {
 	t.Helper()
+	return gradedWith(t, catalog, grade.Default(), sql)
+}
 
-	analysis := pgclassify.Analyze(catalog, []pgcontract.QueryEvent{classifytest.Event(sql)})
+// gradedWith is graded with the thresholds.
+func gradedWith(t *testing.T, catalog *pgcatalog.Catalog, thresholds grade.Thresholds, sql string) pgcontract.StatementAnalysis {
+	t.Helper()
+
+	analysis := pgclassify.AnalyzeWith(catalog, thresholds, []pgcontract.QueryEvent{classifytest.Event(sql)})
 	require.Len(t, analysis.Statements, 1)
 	return analysis.Statements[0]
 }
@@ -148,6 +157,7 @@ func TestLevelGradingFromProduction(t *testing.T) {
 			finding := classifytest.FindingOf(t, graded(t, catalog, test.sql), test.code)
 			assert.Equal(t, test.level, finding.Level)
 			assert.Equal(t, test.severity, finding.Severity)
+			assert.Equal(t, pgcontract.GradingSourceProd, finding.GradingSource)
 		})
 	}
 }
@@ -167,20 +177,95 @@ func TestLevelGradingFollowsRenames(t *testing.T) {
 func TestLevelGradingWithoutProduction(t *testing.T) {
 	t.Parallel()
 
-	sql := "ALTER TABLE users ADD CONSTRAINT positive CHECK (id > 0)"
+	tests := []struct {
+		name     string
+		sql      string
+		code     pgcontract.Code
+		level    pgcontract.Level
+		severity pgcontract.Severity
+		source   pgcontract.GradingSource
+	}{
+		// Large rows by default, Warm by default.
+		{"scan", "ALTER TABLE users ADD CONSTRAINT positive CHECK (id > 0)", "R-AT-ADDCHECK", pgcontract.LevelMedium, pgcontract.SeverityWarn, pgcontract.GradingSourceDefault},
+		// Huge bytes by default, Warm by default.
+		{"rewrite", "ALTER TABLE users ALTER COLUMN email TYPE varchar(512)", "R-AT-TYPE", pgcontract.LevelHigh, pgcontract.SeverityWarn, pgcontract.GradingSourceDefault},
+		// A catalog-only change needs no production statistics.
+		{"metadata", "ALTER TABLE users ADD COLUMN z int", "R-AT-ADDCOL", pgcontract.LevelUnset, pgcontract.SeverityInfo, pgcontract.GradingSourceProd},
+		// SHARE UPDATE EXCLUSIVE blocks no traffic: Cold without falling back to the default traffic.
+		{"scan under a lock blocking nothing", "ALTER TABLE orders VALIDATE CONSTRAINT orders_total_nv", "R-AT-VALIDATE", pgcontract.LevelLow, pgcontract.SeverityWarn, pgcontract.GradingSourceDefault},
+	}
+	catalog := classifytest.Catalog(t)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 
-	// Nothing to grade a scan on: the finding is left as the rule reported it.
-	finding := classifytest.FindingOf(t, graded(t, classifytest.Catalog(t), sql), "R-AT-ADDCHECK")
-	assert.Equal(t, pgcontract.LevelUnset, finding.Level)
-	assert.Equal(t, pgcontract.SeverityInfo, finding.Severity)
+			finding := classifytest.FindingOf(t, graded(t, catalog, test.sql), test.code)
+			assert.Equal(t, test.level, finding.Level)
+			assert.Equal(t, test.severity, finding.Severity)
+			assert.Equal(t, test.source, finding.GradingSource)
+		})
+	}
+}
 
-	// Sizes without a statistics window can't tell the traffic either.
+func TestLevelGradingFallsBackPerDataPoint(t *testing.T) {
+	t.Parallel()
+
+	// Sizes without a statistics window: Large measured on production, Warm by default.
 	windowless := classifytest.ProdCatalog(t, func(prod *snapshot.Snapshot) {
 		largeHotUsers(t)(prod)
 		prod.Header.StatsWindowSeconds = 0
 	})
-	finding = classifytest.FindingOf(t, graded(t, windowless, sql), "R-AT-ADDCHECK")
-	assert.Equal(t, pgcontract.LevelUnset, finding.Level)
+	finding := classifytest.FindingOf(t, graded(t, windowless, "ALTER TABLE users ADD CONSTRAINT positive CHECK (id > 0)"), "R-AT-ADDCHECK")
+	assert.Equal(t, pgcontract.LevelMedium, finding.Level)
+	assert.Equal(t, pgcontract.GradingSourceDefault, finding.GradingSource)
+}
+
+func TestLevelGradingUnknownRelation(t *testing.T) {
+	t.Parallel()
+
+	classifier := pgclassify.NewClassifier(classifytest.ProdCatalog(t, largeHotUsers(t)))
+	target := func(op pgcontract.OpKind) pgcontract.Target {
+		return pgcontract.Target{Relation: pgcontract.Relation{Name: relationName("ghost")}, Lock: pgcontract.LockAccessExclusive, OpKind: op}
+	}
+	findings := []pgcontract.Finding{
+		{Code: "scan", Severity: pgcontract.SeverityWarn, Targets: []pgcontract.Target{target(pgcontract.OpKindScan)}},
+		{Code: "rewrite", Severity: pgcontract.SeverityWarn, Targets: []pgcontract.Target{target(pgcontract.OpKindRewrite)}},
+		{Code: "metadata", Severity: pgcontract.SeverityWarn, Targets: []pgcontract.Target{target(pgcontract.OpKindMetadata)}},
+	}
+	pgclassify.LevelGrading(classifier.State(), grade.Default(), findings)
+
+	assert.Equal(t, pgcontract.LevelMedium, findings[0].Level, "production does not know the relation: defaults")
+	assert.Equal(t, pgcontract.GradingSourceDefault, findings[0].GradingSource)
+	assert.Equal(t, pgcontract.LevelHigh, findings[1].Level)
+	assert.Equal(t, pgcontract.GradingSourceDefault, findings[1].GradingSource)
+	assert.Equal(t, pgcontract.LevelUnset, findings[2].Level, "a catalog-only change is information even on an unknown relation")
+	assert.Equal(t, pgcontract.SeverityInfo, findings[2].Severity)
+	assert.Equal(t, pgcontract.GradingSourceProd, findings[2].GradingSource)
+
+	// A pin still applies to a relation nothing knows, the rest falls back to the defaults.
+	hot := pgcontract.TrafficHot
+	thresholds := grade.Default()
+	thresholds.Relations[relationName("ghost")] = grade.Pin{Traffic: &hot}
+	pinned := []pgcontract.Finding{{Code: "scan", Severity: pgcontract.SeverityWarn, Targets: []pgcontract.Target{target(pgcontract.OpKindScan)}}}
+	pgclassify.LevelGrading(classifier.State(), thresholds, pinned)
+	assert.Equal(t, pgcontract.LevelHigh, pinned[0].Level, "Large by default, Hot by the pin")
+	assert.Equal(t, pgcontract.GradingSourcePin, pinned[0].GradingSource)
+}
+
+func TestLevelGradingConfiguredDefaults(t *testing.T) {
+	t.Parallel()
+
+	thresholds := grade.Default()
+	thresholds.Defaults = grade.Defaults{Rows: pgcontract.WorkloadSmall, Bytes: pgcontract.WorkloadLarge, Traffic: pgcontract.TrafficCold}
+
+	catalog := classifytest.Catalog(t)
+	scan := classifytest.FindingOf(t, gradedWith(t, catalog, thresholds, "ALTER TABLE users ADD CONSTRAINT positive CHECK (id > 0)"), "R-AT-ADDCHECK")
+	assert.Equal(t, pgcontract.LevelUnset, scan.Level, "Small x Cold is information")
+	assert.Equal(t, pgcontract.SeverityInfo, scan.Severity)
+	assert.Equal(t, pgcontract.GradingSourceDefault, scan.GradingSource)
+	rewrite := classifytest.FindingOf(t, gradedWith(t, catalog, thresholds, "ALTER TABLE users ALTER COLUMN email TYPE varchar(512)"), "R-AT-TYPE")
+	assert.Equal(t, pgcontract.LevelLow, rewrite.Level, "Large x Cold")
+	assert.Equal(t, pgcontract.GradingSourceDefault, rewrite.GradingSource)
 }
 
 func TestLevelGradingPins(t *testing.T) {
@@ -190,10 +275,17 @@ func TestLevelGradingPins(t *testing.T) {
 	thresholds := grade.Default()
 	thresholds.Relations[relationName("users")] = grade.Pin{Workload: &huge, Traffic: &cold}
 
-	analysis := pgclassify.AnalyzeWith(classifytest.ProdCatalog(t, largeHotUsers(t)), thresholds,
-		[]pgcontract.QueryEvent{classifytest.Event("ALTER TABLE users ADD CONSTRAINT positive CHECK (id > 0)")})
-	require.Len(t, analysis.Statements, 1)
-	assert.Equal(t, pgcontract.LevelMedium, classifytest.FindingOf(t, analysis.Statements[0], "R-AT-ADDCHECK").Level)
+	sql := "ALTER TABLE users ADD CONSTRAINT positive CHECK (id > 0)"
+	finding := classifytest.FindingOf(t, gradedWith(t, classifytest.ProdCatalog(t, largeHotUsers(t)), thresholds, sql), "R-AT-ADDCHECK")
+	assert.Equal(t, pgcontract.LevelMedium, finding.Level)
+	assert.Equal(t, pgcontract.GradingSourcePin, finding.GradingSource)
+
+	// Without production, a workload pin is completed by the default traffic.
+	onlyWorkload := grade.Default()
+	onlyWorkload.Relations[relationName("users")] = grade.Pin{Workload: &huge}
+	finding = classifytest.FindingOf(t, gradedWith(t, classifytest.Catalog(t), onlyWorkload, sql), "R-AT-ADDCHECK")
+	assert.Equal(t, pgcontract.LevelHigh, finding.Level, "Huge by the pin, Warm by default")
+	assert.Equal(t, pgcontract.GradingSourcePin, finding.GradingSource, "a pin outweighs the default")
 }
 
 func TestLevelGradingTakesTheWorstTarget(t *testing.T) {
@@ -214,8 +306,10 @@ func TestLevelGradingTakesTheWorstTarget(t *testing.T) {
 
 	assert.Equal(t, pgcontract.LevelHigh, findings[0].Level, "users outweighs the small orders")
 	assert.Equal(t, pgcontract.SeverityWarn, findings[0].Severity)
+	assert.Equal(t, pgcontract.GradingSourceProd, findings[0].GradingSource)
 	assert.Equal(t, pgcontract.LevelUnset, findings[1].Level)
 	assert.Equal(t, pgcontract.SeverityError, findings[1].Severity, "an error is never downgraded to information")
 	assert.Equal(t, pgcontract.LevelUnset, findings[2].Level, "a target the grading does not cover leaves the finding as is")
 	assert.Equal(t, pgcontract.SeverityWarn, findings[2].Severity)
+	assert.Equal(t, pgcontract.GradingSourceUnset, findings[2].GradingSource)
 }

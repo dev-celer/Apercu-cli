@@ -64,6 +64,7 @@ func TestHeldLockExposure(t *testing.T) {
 	finding := held[2][0]
 	assert.Equal(t, pgcontract.SeverityWarn, finding.Severity)
 	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadLarge, pgcontract.TrafficHot), finding.Level, "users workload, orders traffic")
+	assert.Equal(t, pgcontract.GradingSourceProd, finding.GradingSource)
 	require.Len(t, finding.Targets, 1)
 	assert.Equal(t, relationName("orders"), finding.Targets[0].Relation.Name)
 	assert.Equal(t, pgcontract.LockNone, finding.Targets[0].Lock, "the statement takes no lock on the held relation")
@@ -200,7 +201,12 @@ func failed(event pgcontract.QueryEvent) pgcontract.QueryEvent {
 
 // heldDuring is the V-08 findings of a statement run while the transaction holds orders under ACCESS EXCLUSIVE.
 func heldDuring(catalog *pgcatalog.Catalog, statement pgcontract.QueryEvent) (pgcontract.MigrationAnalysis, []pgcontract.Finding) {
-	analysis := pgclassify.Analyze(catalog, classifytest.Apart(
+	return heldDuringWith(catalog, grade.Default(), statement)
+}
+
+// heldDuringWith is heldDuring graded with the thresholds.
+func heldDuringWith(catalog *pgcatalog.Catalog, thresholds grade.Thresholds, statement pgcontract.QueryEvent) (pgcontract.MigrationAnalysis, []pgcontract.Finding) {
+	analysis := pgclassify.AnalyzeWith(catalog, thresholds, classifytest.Apart(
 		classifytest.Event("BEGIN"),
 		classifytest.Event("ALTER TABLE orders ADD COLUMN z int"),
 		statement,
@@ -218,6 +224,7 @@ func TestHeldLockExposureDML(t *testing.T) {
 	require.Len(t, held, 1)
 	finding := held[0]
 	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadLarge, pgcontract.TrafficHot), finding.Level, "500 of 500 preview rows is a million on production")
+	assert.Equal(t, pgcontract.GradingSourceProd, finding.GradingSource)
 	assert.Equal(t, relationName("orders"), finding.Targets[0].Relation.Name)
 	assert.Contains(t, finding.Message, "updates "+relationName("users").String())
 	assert.Equal(t, pgcontract.LevelUnset, classifytest.FindingOf(t, analysis.Statements[2], "R-DML-UPDATE").Level,
@@ -284,4 +291,22 @@ func TestHeldLockExposureDMLWithoutProductionRows(t *testing.T) {
 
 	require.Len(t, held, 1)
 	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadSmall, pgcontract.TrafficHot), held[0].Level, "the preview rows as they are")
+	assert.Equal(t, pgcontract.GradingSourceDefault, held[0].GradingSource, "production lacks the rows to project on")
+}
+
+func TestHeldLockExposureWithoutProduction(t *testing.T) {
+	t.Parallel()
+
+	_, held := heldDuring(classifytest.Catalog(t), classifytest.Event(rewriteUsers))
+	require.Len(t, held, 1)
+	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadHuge, pgcontract.TrafficWarm), held[0].Level, "default rewrite workload, default traffic")
+	assert.Equal(t, pgcontract.GradingSourceDefault, held[0].GradingSource)
+
+	cold := pgcontract.TrafficCold
+	thresholds := grade.Default()
+	thresholds.Relations[relationName("orders")] = grade.Pin{Traffic: &cold}
+	_, held = heldDuringWith(classifytest.Catalog(t), thresholds, classifytest.Event(rewriteUsers))
+	require.Len(t, held, 1)
+	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadHuge, pgcontract.TrafficCold), held[0].Level, "default rewrite workload, pinned traffic")
+	assert.Equal(t, pgcontract.GradingSourcePin, held[0].GradingSource)
 }

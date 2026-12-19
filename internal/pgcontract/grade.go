@@ -137,3 +137,68 @@ var gradeMatrix = [4][3]Level{
 func GradeLevel(workload Workload, traffic Traffic) Level {
 	return gradeMatrix[workload][traffic]
 }
+
+// GradingSource is where the data points a finding level was graded on came from.
+//
+// Ordinals carry meaning: max() over the data points of a finding gives Pin when any was pinned, Default when any fell
+// back to the defaults, and Prod otherwise.
+type GradingSource uint8
+
+const (
+	// GradingSourceUnset is a finding the grading left alone: ungraded, or its level decided by the rule.
+	GradingSourceUnset GradingSource = 0
+	// GradingSourceProd is graded on production statistics, or on data points that need none.
+	GradingSourceProd GradingSource = 1
+	// GradingSourceDefault is graded on at least one default, production lacking the data point.
+	GradingSourceDefault GradingSource = 2
+	// GradingSourcePin is graded on at least one data point pinned by the user.
+	GradingSourcePin GradingSource = 3
+)
+
+var gradingSourceNames = map[GradingSource]string{
+	GradingSourceUnset:   "UNSET",
+	GradingSourceProd:    "PROD",
+	GradingSourceDefault: "DEFAULT",
+	GradingSourcePin:     "PIN",
+}
+
+var gradingSourceAliases = buildAliases(gradingSourceNames, map[string]GradingSource{
+	"": GradingSourceUnset,
+})
+
+func (s GradingSource) String() string {
+	if name, ok := gradingSourceNames[s]; ok {
+		return name
+	}
+	return "UNKNOWN"
+}
+
+// ParseGradingSource resolves any spelling of a grading source. Empty is GradingSourceUnset.
+func ParseGradingSource(s string) (GradingSource, error) {
+	return parseEnum(s, gradingSourceAliases)
+}
+
+func (s GradingSource) MarshalText() ([]byte, error) {
+	return marshalEnum(s, gradingSourceNames)
+}
+
+func (s *GradingSource) UnmarshalText(data []byte) error {
+	parsed, err := ParseGradingSource(string(data))
+	if err != nil {
+		return err
+	}
+	*s = parsed
+	return nil
+}
+
+func (s GradingSource) MarshalYAML() (any, error) {
+	return s.String(), nil
+}
+
+func (s *GradingSource) UnmarshalYAML(unmarshal func(any) error) error {
+	var str string
+	if err := unmarshal(&str); err != nil {
+		return err
+	}
+	return s.UnmarshalText([]byte(str))
+}

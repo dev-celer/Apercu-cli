@@ -66,7 +66,8 @@ func (s *State) unresolved(name helper.FullRelationName) RelationInfo {
 	return UnknownRelation(name)
 }
 
-// find lookup qualified relation name in the catalog and the shadow overlay to return it's current state.
+// find lookup qualified relation name in the catalog and the shadow overlay to return it's current state, or an
+// UnknownRelation when nothing holds it.
 func (s *State) find(name helper.FullRelationName) (RelationInfo, bool) {
 	if created, ok := s.overlay.createdNamed(name); ok {
 		return s.created(created), true
@@ -76,13 +77,13 @@ func (s *State) find(name helper.FullRelationName) (RelationInfo, bool) {
 	}
 	rel, ok := s.catalog.byName[name]
 	if !ok {
-		return RelationInfo{}, false
+		return UnknownRelation(name), false
 	}
 	if _, dropped := s.overlay.DroppedRelations[rel.OID]; dropped {
-		return RelationInfo{}, false
+		return UnknownRelation(name), false
 	}
 	if current, renamed := s.overlay.RelationNames[rel.OID]; renamed && current != name {
-		return RelationInfo{}, false
+		return UnknownRelation(name), false
 	}
 	return s.catalog.existing(name, rel), true
 }
@@ -1067,7 +1068,8 @@ func (s *State) Heat(name helper.FullRelationName) (snapshot.TableStat, bool) {
 }
 func (s *State) HasProdActivity() bool { return s.catalog.HasProdActivity() }
 
-// Find is the current state of a qualified relation name, without counting it as unresolved when nothing holds it.
+// Find is the current state of a qualified relation name, or an UnknownRelation without counting it as unresolved when
+// nothing holds it.
 func (s *State) Find(name helper.FullRelationName) (RelationInfo, bool) { return s.find(name) }
 
 // ProdActivity is the production activity of the relation going by this name, following the migration renames.

@@ -18,7 +18,7 @@ The database as the classifier sees it at each point of the migration. It starts
 - **Two databases, two roles:**
   - The preview snapshot gives the schema (it is what the migration actually runs on).
   - The production snapshot gives version, sizes, row counts and activity, used for grading.
-  - Without production, everything still resolves, but nothing can be graded and the version is unknown.
+  - Without production, everything still resolves, but sizes and activity are unavailable (grading falls back to its defaults) and the version is unknown.
 - `RelationKey` stays the same across renames and schema moves. `Origin` tells relations that existed before the migration (`Existing`) from ones it created (`Created`). Created relations are empty and cold by definition.
 - **Blind**: once something ran that the overlay can't follow (`DO`, `CALL`, `CREATE EXTENSION`, unparsed SQL), objects may exist under names nothing recorded, and checks that rely on knowing every name back off.
 

@@ -10,45 +10,47 @@ import (
 	"apercu-cli/internal/pgparse/ir"
 )
 
-// dmlWorkload is the workload of a DML statement and the target writing the rows, false when it can't be estimated.
+// dmlWorkload is the workload of a DML statement, the target writing the rows and where the workload came from,
+// GradingSourceUnset when it can't be estimated.
 //
 // The rows the statement touched on the preview are projected to production through the relation they come from. A
-// fixed set of rows is the same on production, and so are the rows of a relation production lacks. The workload pins
-// are left out: they describe the relation size, not the rows a statement touches.
+// fixed set of rows is the same on production, and so are the rows of a relation production lacks, recorded as a
+// default unless the migration created it. The workload pins are left out: they describe the relation size, not the
+// rows a statement touches.
 //
 // Only the held lock exposure grades DML: the level grading of the statement findings leaves it ungraded.
-func dmlWorkload(state *pgcatalog.State, thresholds grade.Thresholds, statement pgcontract.StatementAnalysis, view stmt.View) (pgcontract.Workload, pgcontract.Target, bool) {
+func dmlWorkload(state *pgcatalog.State, thresholds grade.Thresholds, statement pgcontract.StatementAnalysis, view stmt.View) (pgcontract.Workload, pgcontract.Target, pgcontract.GradingSource) {
 	driver, found := writtenTarget(statement)
 	relations := view.Relations
 	if !found || view.RowsAffected < 0 || len(relations) == 0 {
-		return pgcontract.WorkloadNone, pgcontract.Target{}, false
+		return pgcontract.WorkloadNone, pgcontract.Target{}, pgcontract.GradingSourceUnset
 	}
 	if view.RowsAffected == 0 {
-		return pgcontract.WorkloadNone, driver, true
+		return pgcontract.WorkloadNone, driver, pgcontract.GradingSourceProd
 	}
 
-	rows := view.RowsAffected
+	rows, source := view.RowsAffected, pgcontract.GradingSourceProd
 	switch statement.Command {
 	case "COPY FROM":
 	case "INSERT":
-		source := view.Statement.Insert
+		insert := view.Statement.Insert
 		switch {
-		case source == nil:
-			return pgcontract.WorkloadNone, pgcontract.Target{}, false
-		case source.Kind == ir.InsertValues:
-		case source.Kind == ir.InsertAggregate:
-			return pgcontract.WorkloadSmall, driver, true
-		case source.Kind == ir.InsertSelect && uniquelyJoined(state, relations, source.JoinKeys):
-			rows = projectRows(relations[1], rows)
+		case insert == nil:
+			return pgcontract.WorkloadNone, pgcontract.Target{}, pgcontract.GradingSourceUnset
+		case insert.Kind == ir.InsertValues:
+		case insert.Kind == ir.InsertAggregate:
+			return pgcontract.WorkloadSmall, driver, pgcontract.GradingSourceProd
+		case insert.Kind == ir.InsertSelect && uniquelyJoined(state, relations, insert.JoinKeys):
+			rows, source = projectRows(relations[1], rows)
 		default:
-			return pgcontract.WorkloadNone, pgcontract.Target{}, false
+			return pgcontract.WorkloadNone, pgcontract.Target{}, pgcontract.GradingSourceUnset
 		}
 	case "UPDATE", "DELETE", "MERGE":
-		rows = projectRows(relations[0], rows)
+		rows, source = projectRows(relations[0], rows)
 	default:
-		return pgcontract.WorkloadNone, pgcontract.Target{}, false
+		return pgcontract.WorkloadNone, pgcontract.Target{}, pgcontract.GradingSourceUnset
 	}
-	return thresholds.Rows.Workload(rows), driver, true
+	return thresholds.Rows.Workload(rows), driver, source
 }
 
 // writtenTarget is the relation the statement writes its rows to, as it named it.
@@ -64,12 +66,15 @@ func writtenTarget(statement pgcontract.StatementAnalysis) (pgcontract.Target, b
 }
 
 // projectRows scales the rows touched on the preview to the relation size on production, as they are when either size
-// is unknown.
-func projectRows(info pgcatalog.RelationInfo, rows int64) int64 {
-	if info.ProdRows < 0 || info.PreviewRows <= 0 {
-		return rows
+// is unknown. They are a default when production lacks a relation the migration did not create.
+func projectRows(info pgcatalog.RelationInfo, rows int64) (int64, pgcontract.GradingSource) {
+	if info.ProdRows < 0 && info.Origin != pgcatalog.OriginCreated {
+		return rows, pgcontract.GradingSourceDefault
 	}
-	return int64(float64(rows) / float64(info.PreviewRows) * float64(info.ProdRows))
+	if info.ProdRows < 0 || info.PreviewRows <= 0 {
+		return rows, pgcontract.GradingSourceProd
+	}
+	return int64(float64(rows) / float64(info.PreviewRows) * float64(info.ProdRows)), pgcontract.GradingSourceProd
 }
 
 // uniquelyJoined reports whether every relation an INSERT … SELECT joins to its base one is joined on a unique key, so

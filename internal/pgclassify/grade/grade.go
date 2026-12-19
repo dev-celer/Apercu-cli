@@ -49,10 +49,21 @@ func (r Rates) Traffic(perSecond float64) pgcontract.Traffic {
 	}
 }
 
-// Pin forces a relation data point regardless of production statistics. nil keeps the measured one.
+// Pin forces a relation data point regardless of production statistics. nil keeps the measured one, or the default.
 type Pin struct {
 	Workload *pgcontract.Workload
 	Traffic  *pgcontract.Traffic
+}
+
+// Defaults are the data points a relation is graded on when production lacks them: production unreachable, the
+// relation unknown to it, or its statistics unusable.
+type Defaults struct {
+	// Rows is the workload of an operation scanning the relation.
+	Rows pgcontract.Workload
+	// Bytes is the workload of an operation rewriting the relation.
+	Bytes pgcontract.Workload
+	// Traffic is the traffic of the relation, whatever activity the lock blocks.
+	Traffic pgcontract.Traffic
 }
 
 // Thresholds are the bounds the level grading is done with.
@@ -67,6 +78,8 @@ type Thresholds struct {
 	Writes Rates
 	// Relations pins data points per relation.
 	Relations map[helper.FullRelationName]Pin
+	// Defaults stand in for the data points production lacks.
+	Defaults Defaults
 }
 
 // Default is the thresholds used when nothing is configured.
@@ -77,6 +90,7 @@ func Default() Thresholds {
 		Reads:     Rates{Warm: 1, Hot: 100},
 		Writes:    Rates{Warm: 1, Hot: 100},
 		Relations: map[helper.FullRelationName]Pin{},
+		Defaults:  Defaults{Rows: pgcontract.WorkloadLarge, Bytes: pgcontract.WorkloadHuge, Traffic: pgcontract.TrafficWarm},
 	}
 }
 

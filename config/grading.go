@@ -15,6 +15,7 @@ type DatabaseGrading struct {
 	Workload  GradingWorkload               `yaml:"workload,omitempty"`
 	Traffic   GradingTraffic                `yaml:"traffic,omitempty"`
 	Relations map[string]GradingRelationPin `yaml:"relations,omitempty"`
+	Defaults  GradingDefaults               `yaml:"defaults,omitempty"`
 }
 
 // GradingWorkload is the bounds of the Small and Large workloads.
@@ -49,6 +50,16 @@ type GradingRelationPin struct {
 	Traffic  *pgcontract.Traffic  `yaml:"traffic,omitempty"`
 }
 
+// GradingDefaults is the data points a relation is graded on when production lacks them.
+type GradingDefaults struct {
+	// Rows is the workload of the operations scanning the table.
+	Rows *pgcontract.Workload `yaml:"rows,omitempty"`
+	// Bytes is the workload of the operations rewriting the table.
+	Bytes *pgcontract.Workload `yaml:"bytes,omitempty"`
+	// Traffic is the traffic of the table.
+	Traffic *pgcontract.Traffic `yaml:"traffic,omitempty"`
+}
+
 // Thresholds is the configured thresholds over the defaults. A nil grading is the defaults.
 func (g *DatabaseGrading) Thresholds() (grade.Thresholds, error) {
 	thresholds := grade.Default()
@@ -60,6 +71,7 @@ func (g *DatabaseGrading) Thresholds() (grade.Thresholds, error) {
 	thresholds.Bytes = mergeBounds(thresholds.Bytes, g.Workload.Bytes)
 	thresholds.Reads = mergeRates(thresholds.Reads, g.Traffic.ReadsPerSecond)
 	thresholds.Writes = mergeRates(thresholds.Writes, g.Traffic.WritesPerSecond)
+	thresholds.Defaults = mergeDefaults(thresholds.Defaults, g.Defaults)
 
 	for setting, bounds := range map[string]grade.Bounds{"workload.rows": thresholds.Rows, "workload.bytes": thresholds.Bytes} {
 		if bounds.Small <= 0 || bounds.Small >= bounds.Large {
@@ -100,6 +112,19 @@ func mergeRates(rates grade.Rates, configured GradingRates) grade.Rates {
 		rates.Hot = *configured.Hot
 	}
 	return rates
+}
+
+func mergeDefaults(defaults grade.Defaults, configured GradingDefaults) grade.Defaults {
+	if configured.Rows != nil {
+		defaults.Rows = *configured.Rows
+	}
+	if configured.Bytes != nil {
+		defaults.Bytes = *configured.Bytes
+	}
+	if configured.Traffic != nil {
+		defaults.Traffic = *configured.Traffic
+	}
+	return defaults
 }
 
 // ByteSize is a size in bytes, written as plain bytes or with an IEC unit: 512KiB, 100MiB, 10GiB, 1TiB.

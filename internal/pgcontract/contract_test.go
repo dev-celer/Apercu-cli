@@ -546,10 +546,12 @@ func TestFindingLevelIsOmittedWhenUndecided(t *testing.T) {
 	undecided, err := json.Marshal(Finding{Code: "R-AT-ADDCOL", Severity: SeverityInfo, Message: "m"})
 	require.NoError(t, err)
 	assert.NotContains(t, string(undecided), "level")
+	assert.NotContains(t, string(undecided), "grading_source")
 
-	decided, err := json.Marshal(Finding{Code: "V-01", Severity: SeverityWarn, Message: "m", Level: LevelHigh})
+	decided, err := json.Marshal(Finding{Code: "V-01", Severity: SeverityWarn, Message: "m", Level: LevelHigh, GradingSource: GradingSourceDefault})
 	require.NoError(t, err)
 	assert.Contains(t, string(decided), `"level":"HIGH"`)
+	assert.Contains(t, string(decided), `"grading_source":"DEFAULT"`)
 }
 
 func TestVersionRangeString(t *testing.T) {

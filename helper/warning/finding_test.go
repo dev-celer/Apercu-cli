@@ -118,10 +118,13 @@ func TestNewFindingWarnings_FullCodeFormatsKey(t *testing.T) {
 func TestFindingWarningConverter_RoundTrip(t *testing.T) {
 	t.Parallel()
 
-	for _, w := range NewFindingWarnings(newTestFinding(pgcontract.LevelHigh, findingOrders, findingUsers), "q") {
+	f := newTestFinding(pgcontract.LevelHigh, findingOrders, findingUsers)
+	f.GradingSource = pgcontract.GradingSourceDefault
+	for _, w := range NewFindingWarnings(f, "q") {
 		got := roundTrip(t, w, nil)
 		assertEquivalent(t, w, got)
 		assert.Equal(t, w.GetQuery(), got.GetQuery())
+		assert.Equal(t, pgcontract.GradingSourceDefault, got.(*FindingWarning).finding.GradingSource)
 	}
 }
 

@@ -45,3 +45,11 @@ func TestMeasureOf(t *testing.T) {
 	assert.Equal(t, MeasureUngraded, MeasureOf(pgcontract.OpKindDML))
 	assert.Equal(t, MeasureUngraded, MeasureOf(pgcontract.OpKindNone), "validators mark size-independent targets with None")
 }
+
+func TestDefaults(t *testing.T) {
+	t.Parallel()
+
+	defaults := Default().Defaults
+	assert.Equal(t, pgcontract.LevelMedium, pgcontract.GradeLevel(defaults.Rows, defaults.Traffic), "a scan defaults to Medium")
+	assert.Equal(t, pgcontract.LevelHigh, pgcontract.GradeLevel(defaults.Bytes, defaults.Traffic), "a rewrite defaults to High")
+}

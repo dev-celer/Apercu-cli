@@ -37,3 +37,4 @@ databases:
       relations:
         public.events: { traffic: hot }
         public.archive: { traffic: cold, workload: small }
+      defaults: { rows: huge, traffic: hot }

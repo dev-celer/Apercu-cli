@@ -55,3 +55,24 @@ func TestWorkloadAndTraffic(t *testing.T) {
 	assert.Equal(t, TrafficHot, MaxTraffic(TrafficWarm, TrafficHot, TrafficCold))
 	assert.Equal(t, TrafficCold, MaxTraffic())
 }
+
+func TestGradingSource(t *testing.T) {
+	t.Parallel()
+
+	for source := range gradingSourceNames {
+		text, err := source.MarshalText()
+		require.NoError(t, err)
+		var parsed GradingSource
+		require.NoError(t, parsed.UnmarshalText(text))
+		assert.Equal(t, source, parsed)
+	}
+	parsed, err := ParseGradingSource("")
+	require.NoError(t, err)
+	assert.Equal(t, GradingSourceUnset, parsed)
+	_, err = ParseGradingSource("guess")
+	assert.Error(t, err)
+
+	// A pin outweighs a default, a default outweighs production.
+	assert.Equal(t, GradingSourcePin, max(GradingSourceProd, GradingSourcePin, GradingSourceDefault))
+	assert.Equal(t, GradingSourceDefault, max(GradingSourceProd, GradingSourceDefault))
+}

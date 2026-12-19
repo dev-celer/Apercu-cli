@@ -15,9 +15,9 @@ import (
 // heldLockExposure raises a finding for every relation the transaction already holds under a blocking lock while the
 // statement scans, rewrites or writes rows to a relation: the held relation stays blocked as long as the statement runs.
 //
-// The level is graded on the statement workload and the held relation traffic. A relation is raised again in the same
-// transaction only when its level increases over what the earlier statements raised, and not when the statement already
-// warns on it at that level.
+// The level is graded on the statement workload and the held relation traffic, falling back to the defaults when
+// production lacks them. A relation is raised again in the same transaction only when its level increases over what the
+// earlier statements raised, and not when the statement already warns on it at that level.
 func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, statement pgcontract.StatementAnalysis, view stmt.View,
 	held map[pgcontract.Relation]pgcontract.LockSet, earlier []pgcontract.StatementAnalysis) []pgcontract.Finding {
 	if statement.HasErrors() {
@@ -35,8 +35,8 @@ func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, state
 		if !lock.IsReadBlocking() && !lock.IsWriteBlocking() {
 			continue
 		}
-		info, found := state.Find(relation.Name)
-		if !found || info.Origin == pgcatalog.OriginCreated {
+		info, _ := state.Find(relation.Name)
+		if info.Origin == pgcatalog.OriginCreated {
 			continue
 		}
 		candidates = append(candidates, blocking{relation, lock, info})
@@ -44,7 +44,7 @@ func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, state
 	if len(candidates) == 0 {
 		return nil
 	}
-	workload, driver := statementWorkload(state, thresholds, statement, view)
+	workload, driver, workloadSource := statementWorkload(state, thresholds, statement, view)
 	if workload == pgcontract.WorkloadNone {
 		return nil
 	}
@@ -55,19 +55,17 @@ func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, state
 	var out []pgcontract.Finding
 	for _, candidate := range candidates {
 		relation, lock := candidate.relation, candidate.lock
-		traffic, ok := targetTraffic(state, candidate.info, thresholds.Pin(pinName(candidate.info)), lock, thresholds)
-		if !ok {
-			continue
-		}
+		traffic, trafficSource := targetTraffic(state, candidate.info, lock, thresholds)
 		level := pgcontract.GradeLevel(workload, traffic)
 		if !level.Decided() || level <= raisedLevel(earlier, relation) || warnsOn(statement, relation, level) {
 			continue
 		}
 
 		out = append(out, pgcontract.Finding{
-			Code:     validate.HeldLockExposureCode,
-			Severity: pgcontract.SeverityWarn,
-			Level:    level,
+			Code:          validate.HeldLockExposureCode,
+			Severity:      pgcontract.SeverityWarn,
+			Level:         level,
+			GradingSource: max(workloadSource, trafficSource),
 			// LockNone keeps the held relation out of the statement's own locks: the transaction took it earlier.
 			Targets: []pgcontract.Target{{Relation: relation, Lock: pgcontract.LockNone, OpKind: pgcontract.OpKindNone, Role: pgcontract.TargetRoleImplicit}},
 			Message: fmt.Sprintf("%s stays locked in %s by the transaction while this statement %s %s (%s workload), blocking %s on a %s relation until the transaction ends",
@@ -77,32 +75,29 @@ func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, state
 	return out
 }
 
-// statementWorkload is the heaviest scan, rewrite or DML workload of the statement and the target doing it,
-// WorkloadNone when the statement does none or what it is graded on is missing.
-func statementWorkload(state *pgcatalog.State, thresholds grade.Thresholds, statement pgcontract.StatementAnalysis, view stmt.View) (pgcontract.Workload, pgcontract.Target) {
+// statementWorkload is the heaviest scan, rewrite or DML workload of the statement, the target doing it and where the
+// workload came from, WorkloadNone when the statement does none or a DML one can't be estimated.
+func statementWorkload(state *pgcatalog.State, thresholds grade.Thresholds, statement pgcontract.StatementAnalysis, view stmt.View) (pgcontract.Workload, pgcontract.Target, pgcontract.GradingSource) {
 	var (
 		heaviest pgcontract.Workload
 		driver   pgcontract.Target
+		source   pgcontract.GradingSource
 	)
 	for _, finding := range statement.Findings {
 		for _, target := range finding.Targets {
 			if !target.OpKind.ScalesWithTableSize() {
 				continue
 			}
-			info, found := state.Find(target.Relation.Name)
-			if !found {
-				continue
-			}
-			workload, ok := targetWorkload(info, thresholds.Pin(pinName(info)), target.OpKind, thresholds)
-			if ok && workload > heaviest {
-				heaviest, driver = workload, target
+			info, _ := state.Find(target.Relation.Name)
+			if workload, from := targetWorkload(info, target.OpKind, thresholds); workload > heaviest {
+				heaviest, driver, source = workload, target, from
 			}
 		}
 	}
-	if workload, target, ok := dmlWorkload(state, thresholds, statement, view); ok && workload > heaviest {
-		heaviest, driver = workload, target
+	if workload, target, from := dmlWorkload(state, thresholds, statement, view); workload > heaviest {
+		heaviest, driver, source = workload, target, from
 	}
-	return heaviest, driver
+	return heaviest, driver, source
 }
 
 // raisedLevel is the highest level a held lock finding was raised at on the relation by the earlier statements of the

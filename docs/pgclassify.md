@@ -18,10 +18,10 @@ Turns the statements a migration actually ran into what production would suffer:
   5. [validate](pgclassify-validate.md) adds checks across findings.
 
   Every statement sees the database as the earlier ones left it.
-- **Grade late, from production.** Rules leave levels unset. `levelGrading` maps each target to Workload × Traffic (see [pgcontract](pgcontract.md)) and keeps the highest level. If any target can't be graded, the whole finding stays ungraded, not underestimated. Created relations count as empty and cold. Config pins override the measurements.
+- **Grade late: pin, then production, then default.** Rules leave levels unset. `levelGrading` maps each target to Workload × Traffic (see [pgcontract](pgcontract.md)) and keeps the highest level. Each data point falls back on its own: a config pin, else production, else the configured default (Large rows, Huge bytes, Warm traffic). An unknown relation or an unreachable production therefore still grades a scan Medium and a rewrite High. `GradingSource` records which sources were used: any pin makes it `PIN`, else any default makes it `DEFAULT`. Created relations count as empty and cold. Only DML and `OpKindNone` targets leave a finding ungraded.
 - **Traffic depends on the lock.** A lock that only blocks writers is graded on write traffic, one that blocks readers on read traffic.
 - **Locks last until the transaction ends.** Envelopes follow each lock to the end of its transaction group. V-08 (`held_locks.go`) flags relations held under a blocking lock while a later statement in the same transaction does heavy work.
-- **DML is projected.** Rows affected on the preview are scaled to production through the relation they come from (`dml_workload.go`). Only V-08 uses this.
+- **DML is projected.** Rows affected on the preview are scaled to production through the relation they come from (`dml_workload.go`). Only V-08 uses this. Without production rows they are taken as they are and recorded as `DEFAULT`.
 - `prove`: small self-contained proofs a rule can ask for. Do the existing CHECKs already imply a partition bound? How volatile is a DEFAULT?
 - `classifytest`: the oracle tests run the same SQL on real PostgreSQL 15–18 containers and compare the classifier's locks with what the server reports.
 

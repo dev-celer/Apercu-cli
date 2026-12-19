@@ -17,7 +17,7 @@ Measures the effect of a migration. It brackets the migration with a "before" an
   - **SchemaDiff**: the before/after schema, for the report.
   - **Size**: the WAL generated on the preview, scaled up by the production/preview size ratio.
   - **Rewrite**: which tables got a new `relfilenode`, meaning they were physically rewritten.
-- Without production, the classifier still runs, but findings stay ungraded.
+- Without production, the classifier still runs and grades findings on the configured pins and defaults.
 
 ## Decisions and traps
 - Engines report in different ways. Classifier, rewrite, WAL and plan regressions add warnings to the shared store. Schema diff only fills the output.

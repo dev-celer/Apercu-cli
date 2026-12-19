@@ -92,31 +92,23 @@ func parseEvents(events []pgcontract.QueryEvent) []source {
 	return intake
 }
 
-// levelGrading set the finding level from the production workload and traffic of its targets.
+// levelGrading set the finding level from the workload and traffic of its targets, and where they came from.
 //
-// A finding graded below Low is information rather than a warning. A finding a target can't be graded for is left as is.
+// A finding graded below Low is information rather than a warning. A finding with a target the grading does not cover
+// is left as is.
 func levelGrading(state *pgcatalog.State, thresholds grade.Thresholds, findings []pgcontract.Finding) {
 	for i, finding := range findings {
 		// Handle per-finding decided level
-		if finding.Level.Decided() || len(finding.Targets) == 0 {
+		if finding.Level.Decided() {
 			continue
 		}
-		levels := make([]pgcontract.Level, 0, len(finding.Targets))
-		graded := true
-		for _, target := range finding.Targets {
-			level, ok := targetLevel(state, thresholds, target)
-			if !ok {
-				graded = false
-				break
-			}
-			levels = append(levels, level)
-		}
-		if !graded {
+		level, source := findingLevel(state, thresholds, finding.Targets)
+		if source == pgcontract.GradingSourceUnset {
 			continue
 		}
 
-		level := pgcontract.MaxLevel(levels...)
 		findings[i].Level = level
+		findings[i].GradingSource = source
 		if level.Decided() {
 			findings[i].Severity = max(finding.Severity, pgcontract.SeverityWarn)
 		} else if finding.Severity != pgcontract.SeverityError {
@@ -125,30 +117,38 @@ func levelGrading(state *pgcatalog.State, thresholds grade.Thresholds, findings 
 	}
 }
 
-// targetLevel grades one target, false when production lacks what it is graded on.
-func targetLevel(state *pgcatalog.State, thresholds grade.Thresholds, target pgcontract.Target) (pgcontract.Level, bool) {
-	info, found := state.Find(target.Relation.Name)
-	if !found {
-		return pgcontract.LevelUnset, false
+// findingLevel is the highest level of the targets and where their data points came from, GradingSourceUnset when
+// there are no targets or the grading does not cover one of them.
+func findingLevel(state *pgcatalog.State, thresholds grade.Thresholds, targets []pgcontract.Target) (pgcontract.Level, pgcontract.GradingSource) {
+	var (
+		level  pgcontract.Level
+		source pgcontract.GradingSource
+	)
+	for _, target := range targets {
+		graded, from := targetLevel(state, thresholds, target)
+		if from == pgcontract.GradingSourceUnset {
+			return pgcontract.LevelUnset, pgcontract.GradingSourceUnset
+		}
+		level, source = pgcontract.MaxLevel(level, graded), max(source, from)
 	}
-	pin := thresholds.Pin(pinName(info))
-
-	workload, ok := targetWorkload(info, pin, target.OpKind, thresholds)
-	if !ok {
-		return pgcontract.LevelUnset, false
-	}
-	if workload == pgcontract.WorkloadNone {
-		return pgcontract.GradeLevel(workload, pgcontract.TrafficCold), true
-	}
-
-	traffic, ok := targetTraffic(state, info, pin, target.Lock, thresholds)
-	if !ok {
-		return pgcontract.LevelUnset, false
-	}
-	return pgcontract.GradeLevel(workload, traffic), true
+	return level, source
 }
 
-// pinName is the name a relation is pinned under: its production name, or for a created one, its current name.
+// targetLevel grades one target and tells where its data points came from, GradingSourceUnset when the grading does
+// not cover its operation.
+func targetLevel(state *pgcatalog.State, thresholds grade.Thresholds, target pgcontract.Target) (pgcontract.Level, pgcontract.GradingSource) {
+	info, _ := state.Find(target.Relation.Name)
+	workload, workloadSource := targetWorkload(info, target.OpKind, thresholds)
+	// No work, or none the grading covers: the traffic does not matter
+	if workload == pgcontract.WorkloadNone {
+		return pgcontract.GradeLevel(workload, pgcontract.TrafficCold), workloadSource
+	}
+
+	traffic, trafficSource := targetTraffic(state, info, target.Lock, thresholds)
+	return pgcontract.GradeLevel(workload, traffic), max(workloadSource, trafficSource)
+}
+
+// pinName is the name a relation is pinned under: its production name, or for a created or unknown one, its current name.
 func pinName(info pgcatalog.RelationInfo) helper.FullRelationName {
 	if info.Origin == pgcatalog.OriginExisting {
 		return info.Relation.RelationName()
@@ -156,50 +156,56 @@ func pinName(info pgcatalog.RelationInfo) helper.FullRelationName {
 	return info.Name
 }
 
-// targetWorkload is how much work the operation does on the relation. Relations created by the migration are empty.
-func targetWorkload(info pgcatalog.RelationInfo, pin grade.Pin, op pgcontract.OpKind, thresholds grade.Thresholds) (pgcontract.Workload, bool) {
+// targetWorkload is how much work the operation does on the relation, GradingSourceUnset when the grading does not
+// cover it. It is pinned, measured on production, or the default when production lacks the measure. Relations created
+// by the migration are empty.
+func targetWorkload(info pgcatalog.RelationInfo, op pgcontract.OpKind, thresholds grade.Thresholds) (pgcontract.Workload, pgcontract.GradingSource) {
 	measure := grade.MeasureOf(op)
+	pin := thresholds.Pin(pinName(info))
 	switch {
 	case measure == grade.MeasureUngraded:
-		return pgcontract.WorkloadNone, false
+		return pgcontract.WorkloadNone, pgcontract.GradingSourceUnset
 	case measure == grade.MeasureNone:
-		return pgcontract.WorkloadNone, true
+		return pgcontract.WorkloadNone, pgcontract.GradingSourceProd
 	case pin.Workload != nil:
-		return *pin.Workload, true
+		return *pin.Workload, pgcontract.GradingSourcePin
 	case info.Origin == pgcatalog.OriginCreated:
-		return pgcontract.WorkloadNone, true
+		return pgcontract.WorkloadNone, pgcontract.GradingSourceProd
 	}
 
-	value := info.ProdRows
-	bounds := thresholds.Rows
+	value, bounds, fallback := info.ProdRows, thresholds.Rows, thresholds.Defaults.Rows
 	if measure == grade.MeasureBytes {
-		value, bounds = info.ProdBytes, thresholds.Bytes
+		value, bounds, fallback = info.ProdBytes, thresholds.Bytes, thresholds.Defaults.Bytes
 	}
 	if value < 0 {
-		return pgcontract.WorkloadNone, false
+		return fallback, pgcontract.GradingSourceDefault
 	}
-	return bounds.Workload(value), true
+	return bounds.Workload(value), pgcontract.GradingSourceProd
 }
 
-// targetTraffic is how busy the relation is for the activity the lock blocks. Relations created by the migration are cold.
-func targetTraffic(state *pgcatalog.State, info pgcatalog.RelationInfo, pin grade.Pin, lock pgcontract.Lock, thresholds grade.Thresholds) (pgcontract.Traffic, bool) {
-	if pin.Traffic != nil {
-		return *pin.Traffic, true
-	}
-	if info.Origin == pgcatalog.OriginCreated {
-		return pgcontract.TrafficCold, true
+// targetTraffic is how busy the relation is for the activity the lock blocks. It is pinned, measured on production, or
+// the default when production lacks the activity. Relations created by the migration, and locks blocking neither reads
+// nor writes, are cold.
+func targetTraffic(state *pgcatalog.State, info pgcatalog.RelationInfo, lock pgcontract.Lock, thresholds grade.Thresholds) (pgcontract.Traffic, pgcontract.GradingSource) {
+	readBlocking, writeBlocking := lock.IsReadBlocking(), lock.IsWriteBlocking()
+	pin := thresholds.Pin(pinName(info))
+	switch {
+	case pin.Traffic != nil:
+		return *pin.Traffic, pgcontract.GradingSourcePin
+	case info.Origin == pgcatalog.OriginCreated, !readBlocking && !writeBlocking:
+		return pgcontract.TrafficCold, pgcontract.GradingSourceProd
 	}
 	activity, ok := state.ProdActivity(info.Name)
 	if !ok {
-		return pgcontract.TrafficCold, false
+		return thresholds.Defaults.Traffic, pgcontract.GradingSourceDefault
 	}
 
 	traffic := pgcontract.TrafficCold
-	if lock.IsReadBlocking() {
+	if readBlocking {
 		traffic = pgcontract.MaxTraffic(traffic, thresholds.Reads.Traffic(activity.ReadsPerSecond))
 	}
-	if lock.IsWriteBlocking() {
+	if writeBlocking {
 		traffic = pgcontract.MaxTraffic(traffic, thresholds.Writes.Traffic(activity.WritesPerSecond))
 	}
-	return traffic, true
+	return traffic, pgcontract.GradingSourceProd
 }
