@@ -79,6 +79,11 @@ func (l Lock) IsWriteBlocking() bool {
 	return l.ConflictsWith(LockRowExclusive)
 }
 
+// BlocksTraffic reports whether the lock blocks reads or writes.
+func (l Lock) BlocksTraffic() bool {
+	return l.IsReadBlocking() || l.IsWriteBlocking()
+}
+
 // IsValid reports whether the value is a real lock mode. LockNone is not.
 func (l Lock) IsValid() bool {
 	return l >= LockAccessShare && l <= LockAccessExclusive

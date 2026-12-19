@@ -297,7 +297,8 @@ func TestHeldLockExposureDMLWithoutProductionRows(t *testing.T) {
 func TestHeldLockExposureWithoutProduction(t *testing.T) {
 	t.Parallel()
 
-	_, held := heldDuring(classifytest.Catalog(t), classifytest.Event(rewriteUsers))
+	catalog := classifytest.Catalog(t)
+	_, held := heldDuring(catalog, classifytest.Event(rewriteUsers))
 	require.Len(t, held, 1)
 	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadHuge, pgcontract.TrafficWarm), held[0].Level, "default rewrite workload, default traffic")
 	assert.Equal(t, pgcontract.GradingSourceDefault, held[0].GradingSource)
@@ -305,8 +306,15 @@ func TestHeldLockExposureWithoutProduction(t *testing.T) {
 	cold := pgcontract.TrafficCold
 	thresholds := grade.Default()
 	thresholds.Relations[relationName("orders")] = grade.Pin{Traffic: &cold}
-	_, held = heldDuringWith(classifytest.Catalog(t), thresholds, classifytest.Event(rewriteUsers))
+	_, held = heldDuringWith(catalog, thresholds, classifytest.Event(rewriteUsers))
 	require.Len(t, held, 1)
 	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadHuge, pgcontract.TrafficCold), held[0].Level, "default rewrite workload, pinned traffic")
 	assert.Equal(t, pgcontract.GradingSourcePin, held[0].GradingSource)
+
+	// A scan under a lock blocking nothing is information on its own, but keeps orders blocked for its default workload.
+	analysis, held := heldDuring(catalog, classifytest.Event("ANALYZE users"))
+	assert.Equal(t, pgcontract.SeverityInfo, classifytest.FindingOf(t, analysis.Statements[2], "R-MT-ANALYZE").Severity)
+	require.Len(t, held, 1)
+	assert.Equal(t, pgcontract.GradeLevel(pgcontract.WorkloadLarge, pgcontract.TrafficWarm), held[0].Level, "default scan workload, default traffic")
+	assert.Equal(t, pgcontract.GradingSourceDefault, held[0].GradingSource)
 }

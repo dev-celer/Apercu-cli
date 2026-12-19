@@ -30,6 +30,7 @@ Turns the statements a migration actually ran into what production would suffer:
 - The shadow decides whether a statement "ran" from the classifier's own errors. The `Error` field of the proxy event is never read.
 - Rows affected are matched to the statements of an event in order (`event_rows.go`). A statement reporting rows (DML, SELECT, COPY, CREATE TABLE AS) must get a tag with its verb, any other one a tag without a count. When the results don't line up (count, order or verb), every statement of the event loses its rows instead of being graded on another one's.
 - V-01 (no `lock_timeout`) is dropped on relations the transaction already holds covered.
+- A default or pinned workload under a lock blocking neither reads nor writes (SHARE UPDATE EXCLUSIVE) makes the finding information. Only a workload measured on production is still graded there, on Cold. V-08 still counts that workload: the statement keeps the held relation blocked.
 
 ## Where to start reading
 - `analyze.go`

@@ -139,9 +139,9 @@ func findingLevel(state *pgcatalog.State, thresholds grade.Thresholds, targets [
 func targetLevel(state *pgcatalog.State, thresholds grade.Thresholds, target pgcontract.Target) (pgcontract.Level, pgcontract.GradingSource) {
 	info, _ := state.Find(target.Relation.Name)
 	workload, workloadSource := targetWorkload(info, target.OpKind, thresholds)
-	// No work, or none the grading covers: the traffic does not matter
-	if workload == pgcontract.WorkloadNone {
-		return pgcontract.GradeLevel(workload, pgcontract.TrafficCold), workloadSource
+	// No work, none graded, or a default or pinned one under a lock blocking no traffic: the traffic does not matter
+	if workload == pgcontract.WorkloadNone || ((workloadSource == pgcontract.GradingSourceDefault || workloadSource == pgcontract.GradingSourcePin) && !target.Lock.BlocksTraffic()) {
+		return pgcontract.GradeLevel(pgcontract.WorkloadNone, pgcontract.TrafficCold), workloadSource
 	}
 
 	traffic, trafficSource := targetTraffic(state, info, target.Lock, thresholds)
@@ -192,7 +192,7 @@ func targetTraffic(state *pgcatalog.State, info pgcatalog.RelationInfo, lock pgc
 	switch {
 	case pin.Traffic != nil:
 		return *pin.Traffic, pgcontract.GradingSourcePin
-	case info.Origin == pgcatalog.OriginCreated, !readBlocking && !writeBlocking:
+	case info.Origin == pgcatalog.OriginCreated, !lock.BlocksTraffic():
 		return pgcontract.TrafficCold, pgcontract.GradingSourceProd
 	}
 	activity, ok := state.ProdActivity(info.Name)

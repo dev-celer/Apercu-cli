@@ -62,6 +62,7 @@ func TestLockBlocking(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, test.blocksReads, test.lock.IsReadBlocking())
 			assert.Equal(t, test.blocksWrites, test.lock.IsWriteBlocking())
+			assert.Equal(t, test.blocksReads || test.blocksWrites, test.lock.BlocksTraffic())
 		})
 	}
 }

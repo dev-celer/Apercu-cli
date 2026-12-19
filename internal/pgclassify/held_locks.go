@@ -32,7 +32,7 @@ func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, state
 	var candidates []blocking
 	for relation, locks := range held {
 		lock := pgcontract.MaxLock(locks.Locks()...)
-		if !lock.IsReadBlocking() && !lock.IsWriteBlocking() {
+		if !lock.BlocksTraffic() {
 			continue
 		}
 		info, _ := state.Find(relation.Name)

@@ -148,6 +148,8 @@ func TestLevelGradingFromProduction(t *testing.T) {
 		{"rewrite under access exclusive", "ALTER TABLE users ALTER COLUMN email TYPE varchar(512)", "R-AT-TYPE", pgcontract.LevelHigh, pgcontract.SeverityWarn},
 		// SHARE does not block the 500 reads/s, only the 20 writes/s: Warm.
 		{"scan under share", "CREATE INDEX users_email_idx ON users (email)", "R-IX-CREATE", pgcontract.LevelMedium, pgcontract.SeverityWarn},
+		// SHARE UPDATE EXCLUSIVE blocks no traffic, but the measured Large scan still counts: Cold.
+		{"scan under a lock blocking nothing", "ANALYZE users", "R-MT-ANALYZE", pgcontract.LevelLow, pgcontract.SeverityWarn},
 	}
 	catalog := classifytest.ProdCatalog(t, largeHotUsers(t))
 	for _, test := range tests {
@@ -191,8 +193,8 @@ func TestLevelGradingWithoutProduction(t *testing.T) {
 		{"rewrite", "ALTER TABLE users ALTER COLUMN email TYPE varchar(512)", "R-AT-TYPE", pgcontract.LevelHigh, pgcontract.SeverityWarn, pgcontract.GradingSourceDefault},
 		// A catalog-only change needs no production statistics.
 		{"metadata", "ALTER TABLE users ADD COLUMN z int", "R-AT-ADDCOL", pgcontract.LevelUnset, pgcontract.SeverityInfo, pgcontract.GradingSourceProd},
-		// SHARE UPDATE EXCLUSIVE blocks no traffic: Cold without falling back to the default traffic.
-		{"scan under a lock blocking nothing", "ALTER TABLE orders VALIDATE CONSTRAINT orders_total_nv", "R-AT-VALIDATE", pgcontract.LevelLow, pgcontract.SeverityWarn, pgcontract.GradingSourceDefault},
+		// SHARE UPDATE EXCLUSIVE blocks no traffic: a default workload under it is information.
+		{"scan under a lock blocking nothing", "ALTER TABLE orders VALIDATE CONSTRAINT orders_total_nv", "R-AT-VALIDATE", pgcontract.LevelUnset, pgcontract.SeverityInfo, pgcontract.GradingSourceDefault},
 	}
 	catalog := classifytest.Catalog(t)
 	for _, test := range tests {
@@ -283,9 +285,15 @@ func TestLevelGradingPins(t *testing.T) {
 	// Without production, a workload pin is completed by the default traffic.
 	onlyWorkload := grade.Default()
 	onlyWorkload.Relations[relationName("users")] = grade.Pin{Workload: &huge}
-	finding = classifytest.FindingOf(t, gradedWith(t, classifytest.Catalog(t), onlyWorkload, sql), "R-AT-ADDCHECK")
+	withoutProduction := classifytest.Catalog(t)
+	finding = classifytest.FindingOf(t, gradedWith(t, withoutProduction, onlyWorkload, sql), "R-AT-ADDCHECK")
 	assert.Equal(t, pgcontract.LevelHigh, finding.Level, "Huge by the pin, Warm by default")
 	assert.Equal(t, pgcontract.GradingSourcePin, finding.GradingSource, "a pin outweighs the default")
+
+	// A pinned workload under a lock blocking nothing is ungraded.
+	finding = classifytest.FindingOf(t, gradedWith(t, withoutProduction, onlyWorkload, "ANALYZE users"), "R-MT-ANALYZE")
+	assert.Equal(t, pgcontract.LevelUnset, finding.Level, "Non blocking, ungraded")
+	assert.Equal(t, pgcontract.GradingSourcePin, finding.GradingSource)
 }
 
 func TestLevelGradingTakesTheWorstTarget(t *testing.T) {
