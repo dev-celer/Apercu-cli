@@ -83,6 +83,7 @@ func ruleRefreshMatView(s engine.Scope) engine.Effect {
 			"the new contents are computed into a temporary table and merged row by row, so reads keep working while writes wait; it needs a non-partial, non-expression UNIQUE index and an already-populated matview, and it is slower than the plain form")
 	} else {
 		e = engine.NewEffect(s, "R-OB-REFRESHMV", "the query is re-run and the matview's file is replaced, so nothing can read it until the statement commits")
+		e.Recommendation = "Use REFRESH MATERIALIZED VIEW CONCURRENTLY, which keeps the matview readable; it needs a UNIQUE index on the matview"
 	}
 	e.Touches = append(e.Touches, matViewSources(s, s.Relation())...)
 

@@ -14,6 +14,7 @@ Checks that only make sense across a statement's findings or its context, run af
 - V-06: `CREATE TABLE … PARTITION OF`. `ATTACH PARTITION` takes a weaker lock on the parent.
 - V-07: an extension install or update script, which the statement doesn't show.
 - V-01 and V-04 to V-07 skip relations the migration itself created.
+- V-01, V-05, V-06 and V-08 put their fix in `Recommendation`, not in the message.
 - V-08 **held-lock exposure**: the code is declared here, but the check runs in [pgclassify](pgclassify.md), which knows what the transaction holds.
 - Validators read other rules' findings by code (`R-AT-RENAME`, `R-TB-CREATE-PARTOF`, `R-OB-EXTENSION`), so renaming a rule code breaks a validator silently.
 

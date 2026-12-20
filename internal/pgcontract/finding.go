@@ -66,8 +66,10 @@ type Finding struct {
 	Code     Code     `json:"code" yaml:"code"`
 	Severity Severity `json:"severity" yaml:"severity"`
 	Message  string   `json:"message" yaml:"message"`
-	Targets  []Target `json:"targets,omitempty" yaml:"targets,omitempty"`
-	Level    Level    `json:"level,omitempty" yaml:"level,omitempty"`
+	// Recommendation is the safer way to write the statement, empty when there is none production would accept.
+	Recommendation string   `json:"recommendation,omitempty" yaml:"recommendation,omitempty"`
+	Targets        []Target `json:"targets,omitempty" yaml:"targets,omitempty"`
+	Level          Level    `json:"level,omitempty" yaml:"level,omitempty"`
 	// GradingSource is where the data points the level was graded on came from, unset when the grading left it alone.
 	GradingSource GradingSource `json:"grading_source,omitempty" yaml:"grading_source,omitempty"`
 }

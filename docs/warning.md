@@ -24,6 +24,7 @@ The channel for events the user should look at, from a missing env var to a lock
 - `ignored_warnings` is written by the GitHub Action. The CLI only reads it. An ignored warning is neither reported nor written to `last_warnings`, whatever its idempotency. It shows as ignored, not fixed.
 - A non-idempotent warning is never reproduced, so un-ignoring it alone would lose it. While ignored, its payload is parked in `ignored_last_warnings` (CLI-owned). Once it leaves `ignored_warnings`, it moves back to `last_warnings` and shows as still open. An idempotent warning is not parked: the next run reproduces it as new.
 - A warning ignored in the config is not reported but stays in `last_warnings`, so a carried-over one shows as still open once its entry is removed. Only an ignore on the PR keeps a gone idempotent warning out of Fixed. Ignored on both, it follows the PR path (parked) and is listed as `config`.
+- A warning with a safer form implements the optional `Recommended` interface. Only `FindingWarning` does, from its finding.
 - `warning_interface` exists only so `pgcontract` can reference `Warning` without importing this package.
 
 ## Decisions and traps

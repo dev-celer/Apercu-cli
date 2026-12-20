@@ -22,6 +22,11 @@ type ExplainLinked interface {
 	GetExplainQuery() (source, query string)
 }
 
+// Recommended is implemented by warnings that can carry a safer way to write what raised them; empty when there is none.
+type Recommended interface {
+	GetRecommendation() string
+}
+
 type Code string
 
 type Level uint8

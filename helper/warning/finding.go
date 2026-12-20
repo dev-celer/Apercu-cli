@@ -66,6 +66,10 @@ func (w *FindingWarning) GetQuery() *helper.QueryWithAffectedTables {
 	return w.query
 }
 
+func (w *FindingWarning) GetRecommendation() string {
+	return w.finding.Recommendation
+}
+
 // relationFullCode keys a warning on the relation it is reported on, the bare code when there is none.
 func relationFullCode(code Code, relation helper.FullRelationName) string {
 	if relation == (helper.FullRelationName{}) {

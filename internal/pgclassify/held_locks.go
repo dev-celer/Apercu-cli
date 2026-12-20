@@ -70,6 +70,7 @@ func heldLockExposure(state *pgcatalog.State, thresholds grade.Thresholds, state
 			Targets: []pgcontract.Target{{Relation: relation, Lock: pgcontract.LockNone, OpKind: pgcontract.OpKindNone, Role: pgcontract.TargetRoleImplicit}},
 			Message: fmt.Sprintf("%s stays locked in %s by the transaction while this statement %s %s (%s workload), blocking %s on a %s relation until the transaction ends",
 				relation, lock, opVerb(driver.OpKind, statement.Command), driver.Relation, workload, blockedActivity(lock), traffic),
+			Recommendation: heldLockRecommendation(relation, driver.OpKind),
 		})
 	}
 	return out
@@ -125,6 +126,14 @@ func warnsOn(statement pgcontract.StatementAnalysis, relation pgcontract.Relatio
 		}
 	}
 	return false
+}
+
+// heldLockRecommendation commits the held lock away before the long statement, which DML can also split in batches.
+func heldLockRecommendation(relation pgcontract.Relation, op pgcontract.OpKind) string {
+	if op == pgcontract.OpKindDML {
+		return "Commit before this statement, then run it in batches, each in its own transaction"
+	}
+	return fmt.Sprintf("Commit before this statement, so %s is released before it runs", relation)
 }
 
 func opVerb(op pgcontract.OpKind, command pgcontract.Command) string {

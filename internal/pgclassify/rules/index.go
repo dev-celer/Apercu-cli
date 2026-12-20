@@ -2,12 +2,17 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 
 	"apercu-cli/internal/pgcatalog"
 	"apercu-cli/internal/pgclassify/rules/engine"
+	"apercu-cli/internal/pgclassify/stmt"
 	"apercu-cli/internal/pgcontract"
 	"apercu-cli/internal/pgparse/ir"
 )
+
+// partitionedIndexBuild is how to build an index on a partitioned table without blocking writes, which CREATE INDEX CONCURRENTLY refuses.
+const partitionedIndexBuild = "build the index CONCURRENTLY on each partition, then CREATE INDEX … ON ONLY the parent and ALTER INDEX … ATTACH PARTITION each partition's index"
 
 // ruleCreateIndex is R-IX-CREATE and R-IX-CREATE-CONC.
 func ruleCreateIndex(s engine.Scope) engine.Effect {
@@ -15,18 +20,23 @@ func ruleCreateIndex(s engine.Scope) engine.Effect {
 		e := engine.NewEffect(s, "R-IX-CREATE-CONC",
 			"the index is built in two passes under SHARE UPDATE EXCLUSIVE, so reads and writes keep running; it waits for every transaction open when each pass starts, takes roughly twice as long as a plain build, and leaves an INVALID index behind if it fails")
 		if s.Partitioned() {
-			return e.Reject("CREATE INDEX CONCURRENTLY is not supported on a partitioned table on any of PostgreSQL 15-18; build the index on each partition, then ON ONLY the parent and ALTER INDEX … ATTACH PARTITION", pgcontract.AnyVersion)
+			return e.Reject("CREATE INDEX CONCURRENTLY is not supported on a partitioned table on any of PostgreSQL 15-18; "+partitionedIndexBuild, pgcontract.AnyVersion)
 		}
 		return e
 	}
 
-	e := engine.NewEffect(s, "R-IX-CREATE", "every row is read to build the index, and writes wait for the whole build; CREATE INDEX CONCURRENTLY does the same work without blocking them")
+	e := engine.NewEffect(s, "R-IX-CREATE", "every row is read to build the index, and writes wait for the whole build")
 
+	switch {
 	// ON ONLY a partitioned table records an invalid parent index; on any other table there is
 	// nothing to stop at, and the index is built all the same.
-	if s.Only() && s.Partitioned() {
+	case s.Only() && s.Partitioned():
 		e.Op = pgcontract.OpKindMetadata
 		e.Message = "ON ONLY records an invalid parent index and builds nothing; it becomes valid once every partition has a matching index attached to it"
+	case s.Partitioned():
+		e.Recommendation = "On a partitioned table, " + partitionedIndexBuild
+	default:
+		e.Recommendation = "Use CREATE INDEX CONCURRENTLY, outside a transaction block, which does the same work without blocking writes"
 	}
 	return e
 }
@@ -44,6 +54,10 @@ func ruleDropIndex(s engine.Scope) engine.Effect {
 	e = e.OnNone()
 	e.TableLock = tableLock
 
+	// DROP INDEX CONCURRENTLY refuses a partitioned index.
+	if !s.Statement.Flags.Concurrently && !slices.ContainsFunc(s.Relations, stmt.PartitionedInfo) {
+		e.Recommendation = "Use DROP INDEX CONCURRENTLY, one index per statement and outside a transaction block, which leaves the table at SHARE UPDATE EXCLUSIVE"
+	}
 	for _, index := range s.Relations {
 		e.On = append(e.On, engine.RelationTarget{Info: index, Role: pgcontract.TargetRoleDirect})
 	}
@@ -108,6 +122,10 @@ type reindexShape struct {
 func ruleReindex(s engine.Scope) engine.Effect {
 	shape := newReindexShape(s, s.Statement.Flags.Concurrently)
 	e, named := shape.table, s.Relation()
+	// Set here rather than in the shape, which R-IX-REINDEX-WIDE shares.
+	if !s.Statement.Flags.Concurrently {
+		e.Recommendation = "Use REINDEX … CONCURRENTLY, outside a transaction block, which rebuilds each index beside the old one without blocking reads or writes"
+	}
 
 	if pgcontract.RelationKindFromRelkind(named.Relation.Kind).IsIndex() {
 		// REINDEX INDEX rebuilds the index, every index of its tree when it is partitioned, and opens the table behind each one.

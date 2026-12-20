@@ -127,6 +127,24 @@ func TestFindingWarningConverter_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestFindingWarning_Recommendation(t *testing.T) {
+	t.Parallel()
+
+	f := newTestFinding(pgcontract.LevelHigh, findingOrders)
+	f.Recommendation = "do it the safe way"
+	w := NewFindingWarnings(f, "q")[0]
+	require.Implements(t, (*Recommended)(nil), w)
+	assert.Equal(t, "do it the safe way", w.(Recommended).GetRecommendation())
+	assert.Equal(t, "do it the safe way", roundTrip(t, w, nil).(Recommended).GetRecommendation(), "a carried-over warning keeps it")
+
+	none := NewFindingWarnings(newTestFinding(pgcontract.LevelHigh, findingOrders), "q")[0]
+	assert.Empty(t, roundTrip(t, none, nil).(Recommended).GetRecommendation())
+	assert.NotContains(t, string(mustState(t, none)), "recommendation", "an empty one stays out of the payload")
+
+	_, isRecommended := NewErrorWarnings(newTestError(findingOrders), "q")[0].(Recommended)
+	assert.False(t, isRecommended, "only findings carry a recommendation")
+}
+
 func TestFindingWarningConverter_UnregisteredCodeSkipped(t *testing.T) {
 	t.Parallel()
 

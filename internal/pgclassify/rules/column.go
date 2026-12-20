@@ -205,6 +205,7 @@ func ruleSetNotNull(s engine.Scope, sub ir.Subcommand) engine.Effect {
 	}
 	e.Op = pgcontract.OpKindScan
 	e.Message = "nothing standing proves the column is never null, so every row is read to verify it"
+	e.Recommendation = fmt.Sprintf("Add CHECK (%s IS NOT NULL) NOT VALID and VALIDATE it in a later transaction first, so SET NOT NULL skips the scan", sub.Name)
 	return e
 }
 

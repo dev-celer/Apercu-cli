@@ -43,6 +43,7 @@ func addCheck(s engine.Scope, constraint ir.ConstraintDef) engine.Effect {
 		return engine.NewEffect(s, "R-AT-ADDCHECK-NV", "NOT VALID records the constraint and enforces it for new rows; the existing ones are read by a later VALIDATE CONSTRAINT")
 	}
 	e := engine.NewEffect(s, "R-AT-ADDCHECK", "every existing row is read to prove the predicate holds")
+	e.Recommendation = "Add it NOT VALID, then VALIDATE CONSTRAINT in a later transaction, which reads the rows under a lock that blocks neither reads nor writes"
 	return e
 }
 
@@ -92,11 +93,18 @@ func addKey(s engine.Scope, constraint ir.ConstraintDef) engine.Effect {
 
 // addForeignKey is R-AT-ADDFK and R-AT-ADDFK-NV.
 func addForeignKey(s engine.Scope, constraint ir.ConstraintDef) engine.Effect {
+	// The versions that accept a NOT VALID foreign key on a partitioned table.
+	notValidOnPartitioned := pgcontract.AtLeast(pgcontract.Version18)
+
 	var e engine.Effect
 	if constraint.NotValid {
 		e = engine.NewEffect(s, "R-AT-ADDFK-NV", "NOT VALID records the key and enforces it for new rows; no existing row is read")
 	} else {
 		e = engine.NewEffect(s, "R-AT-ADDFK", "every existing row is read and matched against the referenced table; writes are blocked on both tables, reads on neither")
+		// An unknown version is outside the range, so it gets no recommendation on a partitioned table.
+		if !s.Partitioned() || notValidOnPartitioned.Contains(s.Version) {
+			e.Recommendation = "Add it NOT VALID, then VALIDATE CONSTRAINT in a later transaction, which reads the rows without blocking writes"
+		}
 	}
 
 	// The key's action triggers go onto the referenced table, and the existing rows are proved
@@ -107,9 +115,8 @@ func addForeignKey(s engine.Scope, constraint ir.ConstraintDef) engine.Effect {
 		e.Touches = append(e.Touches, s.ValidateForeignKey(referenced))
 	}
 
-	// a partitioned table only accepts a NOT VALID foreign key from 18 on.
 	if constraint.NotValid && s.Partitioned() && !s.AtLeast18() {
-		e = e.Reject("a NOT VALID foreign key on a partitioned table requires PostgreSQL 18", s.VersionsWhen(pgcontract.AtLeast(pgcontract.Version18)))
+		e = e.Reject("a NOT VALID foreign key on a partitioned table requires PostgreSQL 18", s.VersionsWhen(notValidOnPartitioned))
 	}
 	return e
 }

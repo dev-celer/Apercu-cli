@@ -20,6 +20,8 @@ type Warning = warning_interface.Warning
 
 type ExplainLinked = warning_interface.ExplainLinked
 
+type Recommended = warning_interface.Recommended
+
 type Code = warning_interface.Code
 
 type Level = warning_interface.Level

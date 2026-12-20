@@ -27,7 +27,7 @@ func TestIndexDDL(t *testing.T) {
 		{name: "a concurrent build trades the lock for two passes", sql: "CREATE INDEX CONCURRENTLY i ON orders (status)", code: "R-IX-CREATE-CONC", lock: sue, op: conc},
 		{
 			name: "a concurrent build is refused on a partitioned table", sql: "CREATE INDEX CONCURRENTLY i ON events (at)",
-			errors: []string{"CREATE INDEX CONCURRENTLY is not supported on a partitioned table on any of PostgreSQL 15-18; build the index on each partition, then ON ONLY the parent and ALTER INDEX … ATTACH PARTITION"},
+			errors: []string{"CREATE INDEX CONCURRENTLY is not supported on a partitioned table on any of PostgreSQL 15-18; build the index CONCURRENTLY on each partition, then CREATE INDEX … ON ONLY the parent and ALTER INDEX … ATTACH PARTITION each partition's index"},
 		},
 
 		// R-IX-DROP / R-IX-DROP-CONC.

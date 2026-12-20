@@ -65,6 +65,10 @@ func ruleDetachPartition(s engine.Scope, sub ir.Subcommand) engine.Effect {
 	}
 
 	e := engine.NewEffect(s, "R-AT-DETACH", "the partition is separated from the parent; no row moves")
+	// DETACH CONCURRENTLY is refused when the parent has a default partition.
+	if _, hasDefault := s.DefaultPartitionOf(s.Relation()); !hasDefault {
+		e.Recommendation = "Use DETACH PARTITION … CONCURRENTLY, outside a transaction block, which holds the parent at SHARE UPDATE EXCLUSIVE instead"
+	}
 	return detaching(e, s, partition)
 }
 

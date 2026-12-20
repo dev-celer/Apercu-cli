@@ -60,7 +60,8 @@ func UnboundedQueue(s engine.Scope, findings []pgcontract.Finding) []pgcontract.
 		Level:    pgcontract.LevelHigh,
 		Message: fmt.Sprintf("%s, so this statement can wait indefinitely for its locks; while it waits, the writers "+
 			"arriving after it queue behind it, and the readers too where the lock is ACCESS EXCLUSIVE", unboundedReason(s.Context.LockTimeout)),
-		Targets: engine.DedupeTargets(targets),
+		Recommendation: "Start the migration with SET lock_timeout, for example to '5s', so the statement gives up instead of queueing everything behind it",
+		Targets:        engine.DedupeTargets(targets),
 	}}
 }
 
@@ -303,8 +304,9 @@ func IndexRenamedAsTable(s engine.Scope, findings []pgcontract.Finding) []pgcont
 		Code:     IndexRenameCode,
 		Severity: pgcontract.SeverityWarn,
 		Message: fmt.Sprintf("ALTER TABLE renames index %s under ACCESS EXCLUSIVE; every query on %s opens its indexes when it is planned "+
-			"and every write updates them, so all of them wait behind it. ALTER INDEX %s RENAME TO %s does the same under "+
-			"SHARE UPDATE EXCLUSIVE, which blocks neither reads nor writes", index, table, index, newName),
+			"and every write updates them, so all of them wait behind it", index, table),
+		Recommendation: fmt.Sprintf("Use ALTER INDEX %s RENAME TO %s, which does the same under SHARE UPDATE EXCLUSIVE and blocks neither "+
+			"reads nor writes", index, newName),
 		Targets: engine.DedupeTargets(targets),
 	}}
 }
@@ -353,9 +355,7 @@ func PartitionCreatedInPlace(s engine.Scope, findings []pgcontract.Finding) []pg
 	parent := targets[0].Relation.Name
 
 	message := fmt.Sprintf("CREATE TABLE … PARTITION OF holds %s at ACCESS EXCLUSIVE while the partition is added, so every query on it "+
-		"waits behind the statement. CREATE TABLE %s with the same columns, followed by ALTER TABLE %s ATTACH PARTITION %s %s, does the "+
-		"same under SHARE UPDATE EXCLUSIVE, which blocks neither reads nor writes; the new table is empty, so the scan ATTACH makes of it "+
-		"is instant", parent, partition, parent, partition, bound)
+		"waits behind the statement", parent)
 	if defaultPartition != "" {
 		message += fmt.Sprintf("; the default partition %s is held at ACCESS EXCLUSIVE and scanned either way", defaultPartition)
 	}
@@ -364,7 +364,10 @@ func PartitionCreatedInPlace(s engine.Scope, findings []pgcontract.Finding) []pg
 		Code:     PartitionOfCode,
 		Severity: pgcontract.SeverityWarn,
 		Message:  message,
-		Targets:  engine.DedupeTargets(targets),
+		Recommendation: fmt.Sprintf("Use CREATE TABLE %s with the same columns, then ALTER TABLE %s ATTACH PARTITION %s %s, which holds %s "+
+			"at SHARE UPDATE EXCLUSIVE and blocks neither reads nor writes; the new table is empty, so the scan ATTACH makes of it is instant",
+			partition, parent, partition, bound, parent),
+		Targets: engine.DedupeTargets(targets),
 	}}
 }
 

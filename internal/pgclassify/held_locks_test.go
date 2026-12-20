@@ -69,6 +69,8 @@ func TestHeldLockExposure(t *testing.T) {
 	assert.Equal(t, relationName("orders"), finding.Targets[0].Relation.Name)
 	assert.Equal(t, pgcontract.LockNone, finding.Targets[0].Lock, "the statement takes no lock on the held relation")
 	assert.Contains(t, finding.Message, pgcontract.LockAccessExclusive.String())
+	assert.Equal(t, "Commit before this statement, so "+relationName("orders").String()+" is released before it runs", finding.Recommendation,
+		"a rewrite cannot be batched")
 
 	assert.Equal(t, pgcontract.LockNone, analysis.Statements[2].LockOn(relationName("orders")))
 	assert.Len(t, analysis.EnvelopesOn(relationName("orders")), 1, "the finding opens no envelope")
@@ -227,6 +229,7 @@ func TestHeldLockExposureDML(t *testing.T) {
 	assert.Equal(t, pgcontract.GradingSourceProd, finding.GradingSource)
 	assert.Equal(t, relationName("orders"), finding.Targets[0].Relation.Name)
 	assert.Contains(t, finding.Message, "updates "+relationName("users").String())
+	assert.Contains(t, finding.Recommendation, "in batches", "DML can be split")
 	assert.Equal(t, pgcontract.LevelUnset, classifytest.FindingOf(t, analysis.Statements[2], "R-DML-UPDATE").Level,
 		"the statement's own DML finding stays ungraded")
 }

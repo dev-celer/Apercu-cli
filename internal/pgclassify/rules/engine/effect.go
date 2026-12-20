@@ -20,6 +20,8 @@ type RelationTarget struct {
 type Effect struct {
 	Code    pgcontract.Code
 	Message string
+	// Recommendation is the safer form of the clause, set by the rule only where production would accept it.
+	Recommendation string
 	// lock, op, below, underOnly and tableLock are what the named relations get; newEffect seeds them from the clause table.
 	Lock      pgcontract.Lock
 	Op        pgcontract.OpKind
@@ -106,10 +108,11 @@ func (e Effect) Report(s Scope) (*pgcontract.Finding, []pgcontract.Error) {
 		return nil, e.errors
 	}
 	return &pgcontract.Finding{
-		Code:     e.Code,
-		Severity: pgcontract.SeverityInfo,
-		Message:  e.Message,
-		Targets:  DedupeTargets(e.targets(s)),
+		Code:           e.Code,
+		Severity:       pgcontract.SeverityInfo,
+		Message:        e.Message,
+		Recommendation: e.Recommendation,
+		Targets:        DedupeTargets(e.targets(s)),
 	}, e.errors
 }
 

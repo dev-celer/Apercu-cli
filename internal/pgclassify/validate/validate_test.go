@@ -89,6 +89,7 @@ func TestUnboundedQueueThreshold(t *testing.T) {
 			assert.Equal(t, pgcontract.SeverityWarn, finding.Severity)
 			assert.Equal(t, pgcontract.LevelHigh, finding.Level)
 			assert.Contains(t, finding.Message, "lock_timeout is disabled")
+			assert.Contains(t, finding.Recommendation, "SET lock_timeout")
 			for _, target := range finding.Targets {
 				assert.Equal(t, pgcontract.OpKindNone, target.OpKind, "V-01 does no work of its own on %s", target.Relation)
 				assert.Equal(t, analysis.LockOn(target.Relation.Name), target.Lock, "V-01 reports the statement's lock on %s", target.Relation)
@@ -531,7 +532,8 @@ func TestIndexRenamedAsTable(t *testing.T) {
 			assert.Equal(t, pgcontract.SeverityWarn, finding.Severity)
 			assert.Equal(t, pgcontract.LevelUnset, finding.Level, "graded from the table's size and traffic, not fixed")
 			assert.Contains(t, finding.Message, "every query on "+testCase.table)
-			assert.Contains(t, finding.Message, "ALTER INDEX "+testCase.index+" RENAME TO i")
+			assert.Contains(t, finding.Recommendation, "ALTER INDEX "+testCase.index+" RENAME TO i")
+			assert.NotContains(t, finding.Message, "ALTER INDEX", "the fix is the recommendation's, not the message's")
 
 			rule := classifytest.FindingOf(t, analysis, "R-AT-RENAME")
 			assert.Equal(t, classifytest.TargetNames(&rule), classifytest.TargetNames(finding), "V-05 names the index R-AT-RENAME locks")
@@ -610,7 +612,8 @@ func TestPartitionCreatedInPlace(t *testing.T) {
 			require.NotNil(t, finding)
 			assert.Equal(t, pgcontract.SeverityWarn, finding.Severity)
 			assert.Equal(t, pgcontract.LevelUnset, finding.Level, "graded from the table's size and traffic, not fixed")
-			assert.Contains(t, finding.Message, "ALTER TABLE "+testCase.parent+" ATTACH PARTITION apercu_snapshot_test.tb_part "+testCase.bound)
+			assert.Contains(t, finding.Recommendation, "ALTER TABLE "+testCase.parent+" ATTACH PARTITION apercu_snapshot_test.tb_part "+testCase.bound)
+			assert.NotContains(t, finding.Message, "ATTACH PARTITION", "the fix is the recommendation's, not the message's")
 			if testCase.defaultPartition != "" {
 				assert.Contains(t, finding.Message, "the default partition "+testCase.defaultPartition)
 			} else {
