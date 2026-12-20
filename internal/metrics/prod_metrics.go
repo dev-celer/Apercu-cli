@@ -155,9 +155,10 @@ func GetDatabaseStats(db *sql.DB) (metricshelper.DatabaseMetrics, error) {
 	}
 
 	metrics := metricshelper.DatabaseMetrics{
-		TablesMetrics: tablesStats,
-		ServerVersion: float32(v),
-		DatabaseSize:  databaseSize,
+		TablesMetrics:     tablesStats,
+		ServerVersion:     float32(v),
+		ServerVersionText: versionPart,
+		DatabaseSize:      databaseSize,
 	}
 	injectTableActivity(&metrics)
 

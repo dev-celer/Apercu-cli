@@ -14,9 +14,15 @@ import (
 )
 
 type PreviewOutput struct {
-	Decision  OutputDecision           `yaml:"decision" json:"decision"`
-	Migration *OutputDatabaseMigration `yaml:"migration" json:"migration"`
-	Seeding   *OutputDatabaseSeeding   `yaml:"seeding" json:"seeding"`
+	Decision warning.Decision `yaml:"decision" json:"decision"`
+	// The step that stopped a failed run and its error, absent otherwise
+	FailedStep FailedStep `yaml:"failed_step,omitempty" json:"failed_step,omitempty"`
+	Error      string     `yaml:"error,omitempty" json:"error,omitempty"`
+	// A reported warning carries a recommendation
+	ImprovementAvailable bool                     `yaml:"improvement_available" json:"improvement_available"`
+	Production           OutputProduction         `yaml:"production" json:"production"`
+	Migration            *OutputDatabaseMigration `yaml:"migration" json:"migration"`
+	Seeding              *OutputDatabaseSeeding   `yaml:"seeding" json:"seeding"`
 	// Reported warnings: new and still open
 	Warnings        *warning.WarningStore            `yaml:"warnings,omitempty" json:"warnings,omitempty"`
 	WarningStatus   map[string]warning.WarningStatus `yaml:"warning_status,omitempty" json:"warning_status,omitempty"`
@@ -26,7 +32,6 @@ type PreviewOutput struct {
 
 func NewPreviewOutput() *PreviewOutput {
 	return &PreviewOutput{
-		Decision: OutputDecisionReview,
 		Warnings: warning.NewWarningStore(),
 	}
 }
@@ -38,13 +43,43 @@ func (o *PreviewOutput) SetWarningBuckets(b warning.Buckets) {
 	o.IgnoredWarnings = b.Ignored
 }
 
-type OutputDecision string
+// SetFailure records the step that stopped the run and its error.
+func (o *PreviewOutput) SetFailure(step FailedStep, err error) {
+	o.FailedStep, o.Error = step, err.Error()
+}
+
+// Decide sets the decision and the improvement flag from the reported warnings, so it runs after reconciliation.
+func (o *PreviewOutput) Decide() {
+	reported := o.Warnings.GetWarnings()
+	o.Decision = warning.Decide(reported, warning.RunOutcome{
+		StepFailed:      o.FailedStep != "" && o.FailedStep != StepMigration,
+		MigrationFailed: o.FailedStep == StepMigration,
+		ProductionRead:  o.Production.StatsRead,
+	})
+	o.ImprovementAvailable = warning.ImprovementAvailable(reported)
+}
+
+// FailedStep is the step that stopped a failed run.
+type FailedStep string
 
 const (
-	OutputDecisionSafe   OutputDecision = "safe"
-	OutputDecisionReview OutputDecision = "review"
-	OutputDecisionUnsafe OutputDecision = "unsafe"
+	StepPreviewBranch  FailedStep = "preview_branch"
+	StepMigrationSetup FailedStep = "migration_setup"
+	// Production statistics included
+	StepMetricsSetup   FailedStep = "metrics_setup"
+	StepMetricsCapture FailedStep = "metrics_capture"
+	StepMigration      FailedStep = "migration"
+	StepSeedingSetup   FailedStep = "seeding_setup"
+	StepStateSave      FailedStep = "state_save"
 )
+
+// OutputProduction is what the run read from production.
+type OutputProduction struct {
+	// False when production statistics could not be read, or the run stopped before reading them
+	StatsRead bool `yaml:"stats_read" json:"stats_read"`
+	// Production's server_version, such as 16.4
+	ServerVersion string `yaml:"server_version,omitempty" json:"server_version,omitempty"`
+}
 
 type OutputDatabaseMigration struct {
 	Logs     *string                `yaml:"logs,omitempty" json:"logs,omitempty"`
@@ -153,14 +188,16 @@ var templateFuncs = template.FuncMap{
 		}
 		return *s
 	},
-	"get_decision_badge": func(decision OutputDecision) string {
+	"get_decision_badge": func(decision warning.Decision) string {
 		switch decision {
-		case OutputDecisionSafe:
+		case warning.DecisionSafe:
 			return "safe_to_merge-green?style=for-the-badge"
-		case OutputDecisionReview:
+		case warning.DecisionReview:
 			return "review_recommended-orange?style=for-the-badge"
-		case OutputDecisionUnsafe:
+		case warning.DecisionUnsafe:
 			return "do_not_merge-red?style=for-the-badge"
+		case warning.DecisionFailed:
+			return "failed-lightgrey?style=for-the-badge"
 		}
 		return ""
 	},

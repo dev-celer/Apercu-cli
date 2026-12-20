@@ -173,12 +173,27 @@ func (s *WarningStore) GetWarnings() []Warning {
 // run's state (rules in docs/warning.md), then updates the state. Parked warnings count as reported last run, so one no
 // longer ignored is open again. The store is left with the reported warnings: this run's, then the carried-over ones.
 func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, ignore IgnoreList, prodMetrics *metrics.DatabaseMetrics) Buckets {
+	b, persisted, parked := s.reconcile(state, ignore, prodMetrics, true)
+	state.LastWarnings = stateOf(persisted)
+	state.IgnoredLastWarnings = stateOf(parked)
+	return b
+}
+
+// ReconcileFailedRun sorts the warnings of a run that stopped early like ReconcileWarningsWithState, but leaves the
+// state untouched and keeps an idempotent warning that wasn't reproduced open: the step reproducing it may not have run.
+func (s *WarningStore) ReconcileFailedRun(state *config.DatabaseState, ignore IgnoreList, prodMetrics *metrics.DatabaseMetrics) Buckets {
+	b, _, _ := s.reconcile(state, ignore, prodMetrics, false)
+	return b
+}
+
+// reconcile buckets the warnings and returns those to persist in last_warnings and to park in ignored_last_warnings.
+// An incomplete run fixes nothing.
+func (s *WarningStore) reconcile(state *config.DatabaseState, ignore IgnoreList, prodMetrics *metrics.DatabaseMetrics, complete bool) (b Buckets, persisted, parked []Warning) {
 	last := make(map[string]json.RawMessage, len(state.LastWarnings)+len(state.IgnoredLastWarnings))
 	maps.Copy(last, state.IgnoredLastWarnings)
 	maps.Copy(last, state.LastWarnings)
 
-	var b Buckets
-	var reported, kept, parked []Warning
+	var reported, kept []Warning
 	ignored := make(map[string]Warning)
 	classify := func(w Warning, reproduced, wasReported bool) {
 		fullCode := w.GetFullCode()
@@ -188,7 +203,7 @@ func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, i
 			if !w.GetIsIdempotent() {
 				parked = append(parked, w)
 			}
-		case !reproduced && w.GetIsIdempotent():
+		case !reproduced && w.GetIsIdempotent() && complete:
 			b.Fixed = append(b.Fixed, w)
 		case ignore.Matches(fullCode):
 			ignored[fullCode] = w
@@ -232,9 +247,7 @@ func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, i
 	}
 
 	s.Warnings = reported
-	state.LastWarnings = stateOf(slices.Concat(reported, kept))
-	state.IgnoredLastWarnings = stateOf(parked)
-	return b
+	return b, slices.Concat(reported, kept), parked
 }
 
 func isIgnoredOnPR(state *config.DatabaseState, fullCode string) bool {

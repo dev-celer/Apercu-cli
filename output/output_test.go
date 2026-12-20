@@ -5,6 +5,7 @@ import (
 	metricshelper "apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -164,4 +165,78 @@ func TestSetWarningBuckets_EmptyOmitted(t *testing.T) {
 	assert.NotContains(t, string(data), "warning_status")
 	assert.NotContains(t, string(data), "fixed_warnings")
 	assert.NotContains(t, string(data), "ignored_warnings")
+}
+
+// recommendedWarning is a mocked warning that carries a recommendation.
+type recommendedWarning struct{ mockedWarning }
+
+func (w *recommendedWarning) GetRecommendation() string { return "do it the safe way" }
+
+func (w *recommendedWarning) GetFullCode() string { return "MOCK_WARN.recommended" }
+
+func TestDecide(t *testing.T) {
+	t.Parallel()
+
+	failedSeed := &OutputDatabaseSeeding{FailedCount: 1}
+	cases := []struct {
+		name    string
+		step    FailedStep
+		prod    bool
+		seeding *OutputDatabaseSeeding
+		want    warning.Decision
+	}{
+		// Mapping only: the rules themselves are tested in helper/warning
+		{name: "failed seed leaves it to the warnings", prod: true, seeding: failedSeed, want: warning.DecisionSafe},
+		{name: "production unread", want: warning.DecisionReview},
+		{name: "migration failed", step: StepMigration, prod: true, want: warning.DecisionUnsafe},
+		{name: "metrics capture failed", step: StepMetricsCapture, prod: true, want: warning.DecisionFailed},
+		{name: "preview branch failed", step: StepPreviewBranch, want: warning.DecisionFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o := NewPreviewOutput()
+			o.Production.StatsRead = tc.prod
+			o.Seeding = tc.seeding
+			if tc.step != "" {
+				o.SetFailure(tc.step, errors.New("boom"))
+			}
+			o.Decide()
+			assert.Equal(t, tc.want, o.Decision)
+		})
+	}
+}
+
+func TestDecide_ImprovementAvailable(t *testing.T) {
+	t.Parallel()
+
+	o := NewPreviewOutput()
+	o.Warnings.AddWarning(newMockedWarning("w", true, nil))
+	o.Decide()
+	assert.False(t, o.ImprovementAvailable)
+
+	o.Warnings.AddWarning(&recommendedWarning{mockedWarning{desc: "r"}})
+	o.Decide()
+	assert.True(t, o.ImprovementAvailable)
+}
+
+func TestFailureAndProduction_JSON(t *testing.T) {
+	t.Parallel()
+
+	o := NewPreviewOutput()
+	o.Production = OutputProduction{StatsRead: true, ServerVersion: "16.4"}
+	o.Decide()
+	data, err := json.Marshal(o)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "failed_step")
+	assert.NotContains(t, string(data), `"error"`)
+	assert.Contains(t, string(data), `"production":{"stats_read":true,"server_version":"16.4"}`)
+	assert.Contains(t, string(data), `"decision":"safe"`)
+
+	o.SetFailure(StepMigration, errors.New("migration failed: exit status 1"))
+	o.Decide()
+	data, err = json.Marshal(o)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"failed_step":"migration"`)
+	assert.Contains(t, string(data), `"error":"migration failed: exit status 1"`)
+	assert.Contains(t, string(data), `"decision":"unsafe"`)
 }

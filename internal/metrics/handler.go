@@ -114,6 +114,11 @@ func (h *MetricsHandler) GetProdMetrics() *metricshelper.DatabaseMetrics {
 	return &h.output.Prod
 }
 
+// GetProduction reports what was read from production: its statistics, read when the handler was created, and version.
+func (h *MetricsHandler) GetProduction() output.OutputProduction {
+	return output.OutputProduction{StatsRead: true, ServerVersion: h.output.Prod.ServerVersionText}
+}
+
 func (h *MetricsHandler) GetOutput() (*output.OutputDatabaseMetrics, error) {
 	for _, engine := range h.engines {
 		err := engine.StoreMetricsToOutput(h.output)

@@ -46,14 +46,15 @@ func ApplySeeding(seedHandler seeding.HandlerInterface) string {
 	return seedingMessage
 }
 
-func ApplyMigration(ctx context.Context, migrationHandler migration.HandlerInterface, metricHandler *metrics.MetricsHandler) (string, error) {
+// ApplyMigration runs the migration between the metrics captures; on error it also returns the step that failed.
+func ApplyMigration(ctx context.Context, migrationHandler migration.HandlerInterface, metricHandler *metrics.MetricsHandler) (string, output.FailedStep, error) {
 	if migrationHandler == nil {
-		return "", nil
+		return "", "", nil
 	}
 
 	// Get pre migration metrics
 	if err := metricHandler.CollectPreMigrationMetrics(); err != nil {
-		return "", err
+		return "", output.StepMetricsCapture, err
 	}
 
 	// Get the migration output pointer
@@ -66,7 +67,7 @@ func ApplyMigration(ctx context.Context, migrationHandler migration.HandlerInter
 			_, _ = fmt.Fprintln(log.Writer(), *migrationOutput.Logs)
 			_, _ = fmt.Fprintln(log.Writer(), "---------------------------------")
 		}
-		return "", fmt.Errorf("migration failed: %w", err)
+		return "", output.StepMigration, fmt.Errorf("migration failed: %w", err)
 	}
 
 	if runnerOutput {
@@ -79,7 +80,7 @@ func ApplyMigration(ctx context.Context, migrationHandler migration.HandlerInter
 
 	// Collect post migration metrics and output
 	if err := metricHandler.CollectPostMigrationMetrics(migrationOutput.PgProxyLogs); err != nil {
-		return "", err
+		return "", output.StepMetricsCapture, err
 	}
 	metricsOutput, err := metricHandler.GetOutput()
 	if err != nil {
@@ -96,7 +97,7 @@ func ApplyMigration(ctx context.Context, migrationHandler migration.HandlerInter
 	}
 	migrationMessage += fmt.Sprintf(", %d migrations applied", migrationOutput.Count)
 
-	return migrationMessage, nil
+	return migrationMessage, "", nil
 }
 
 func SaveOutputInFile(path string, output *output.PreviewOutput) error {
@@ -127,7 +128,12 @@ func SaveMarkdownFile(path string, output *output.PreviewOutput) error {
 	return nil
 }
 
-func ErrorAndExit(err error, outputData *output.PreviewOutput, dbName string) error {
+// ErrorAndExit records the step that stopped the run, decides, and still writes the reports. The caller reconciles the
+// warnings first.
+func ErrorAndExit(step output.FailedStep, err error, outputData *output.PreviewOutput) error {
+	outputData.SetFailure(step, err)
+	outputData.Decide()
+
 	if markdownOutput != "" {
 		if err := SaveMarkdownFile(markdownOutput, outputData); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, err)

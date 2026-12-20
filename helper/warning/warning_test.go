@@ -466,6 +466,57 @@ func TestReconcile_UnignoredOnPRStillIgnoredInConfig(t *testing.T) {
 	assert.Empty(t, dbState.IgnoredLastWarnings)
 }
 
+func TestReconcileFailedRun_IdempotentNotReproducedStaysOpen(t *testing.T) {
+	t.Parallel()
+
+	// The step that raises it may not have run
+	prev := NewStateFileWarning("/tmp/x")
+	dbState := config.NewDatabaseState()
+	dbState.LastWarnings[prev.GetFullCode()] = mustState(t, prev)
+
+	store := NewWarningStore()
+	b := store.ReconcileFailedRun(&dbState, nil, nil)
+
+	assert.Empty(t, b.Fixed)
+	assert.Equal(t, []string{prev.GetFullCode()}, fullCodes(b.Open))
+	assert.Len(t, store.GetWarningsRaw(), 1, "still reported")
+}
+
+func TestReconcileFailedRun_BucketsWithoutTouchingState(t *testing.T) {
+	t.Parallel()
+
+	added := &MissingEnvVarsWarning{variable: "NEW"}
+	configIgnored := NewFindingWarnings(newTestFinding(pgcontract.LevelHigh, findingUsers), "q")[0]
+	idempotent := NewStateFileWarning("/tmp/x")
+	ignoredCarried := ordersWarning(pgcontract.LevelHigh, "q")
+	unparked := NewWALSizeWarning(2*1024*1024*1024, 1024*1024*1024)
+
+	dbState := config.NewDatabaseState()
+	dbState.LastWarnings[idempotent.GetFullCode()] = mustState(t, idempotent)
+	dbState.LastWarnings[ignoredCarried.GetFullCode()] = mustState(t, ignoredCarried) // a full reconcile would park it
+	dbState.IgnoredWarnings[ignoredCarried.GetFullCode()] = mustState(t, ignoredCarried)
+	dbState.IgnoredLastWarnings[unparked.GetFullCode()] = mustState(t, unparked) // a full reconcile would restore it
+	before, err := json.Marshal(dbState)
+	require.NoError(t, err)
+
+	store := NewWarningStore()
+	store.AddWarnings([]Warning{added, configIgnored})
+	b := store.ReconcileFailedRun(&dbState, mustIgnoreList(t, configIgnored.GetFullCode()), nil)
+
+	assert.Equal(t, []string{added.GetFullCode()}, fullCodes(b.New))
+	assert.ElementsMatch(t, []string{idempotent.GetFullCode(), unparked.GetFullCode()}, fullCodes(b.Open))
+	assert.Empty(t, b.Fixed)
+	assert.Equal(t, map[string]IgnoreSource{
+		ignoredCarried.GetFullCode(): IgnoredOnPR,
+		configIgnored.GetFullCode():  IgnoredInConfig,
+	}, ignoredSources(b.Ignored))
+	assert.Len(t, store.GetWarningsRaw(), 3, "new and open are reported")
+
+	after, err := json.Marshal(dbState)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(before), string(after), "a failed run leaves the state untouched")
+}
+
 func ordersWarning(level pgcontract.Level, sql string) Warning {
 	return NewFindingWarnings(newTestFinding(level, findingOrders), sql)[0]
 }

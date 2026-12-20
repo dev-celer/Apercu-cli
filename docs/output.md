@@ -14,7 +14,8 @@ The shape of a run's result, serialised as JSON (`--output-file`) or rendered as
 - Findings appear twice on purpose. Graded `WARN` findings show as warnings. Everything else (info, ungraded) shows as "notes", so nothing the classifier saw disappears.
 
 ## Decisions and traps
-- `Decision` (`safe`/`review`/`unsafe`) is always `review`. Nothing computes it yet.
+- `Decision` is computed by `warning.Decide`. `PreviewOutput.Decide` only feeds it the reported warnings, the failed step and whether production statistics were read, so call it after reconciliation.
+- A failed run carries `failed_step` and `error`. A failed `migration` step gives `unsafe` and any other step gives `failed`.
 
 ## Where to start reading
 - `output.go` (the model and markdown template)

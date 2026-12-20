@@ -11,7 +11,8 @@ The CLI surface. Each command loads `apercu.yaml` and the state file, and wires 
 
 ## Key ideas
 - A step that isn't configured returns a nil handler, and the command skips it. A config without `migration` still previews, and a config without `seed` still migrates.
-- On failure the command still writes the JSON and markdown reports (`ErrorAndExit`), so CI gets a partial report.
+- On failure the command still writes the JSON and markdown reports (`ErrorAndExit`), so CI gets a partial report. Each failure names the step that stopped the run. `preview` and `reset` reconcile the warnings read-only, decide, and save no state.
+- `ApplyMigration` returns the failing step, because a failed migration (`unsafe`) must be told apart from a failed metrics capture (`failed`).
 - The last line on stdout (`DATABASE_URL: …` or `DATABASE_CONNECTIONS=…`) is the interface for whatever runs the CLI next.
 
 ## Decisions and traps

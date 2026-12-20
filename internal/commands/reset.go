@@ -53,50 +53,57 @@ func reset(cmd *cobra.Command, args []string) error {
 	// Initialize new state
 	var dbState config.DatabaseState
 
+	// On failure, bucket the warnings without saving the state, then report the step that stopped the run
+	var metricHandler *metrics.MetricsHandler
+	fail := func(step output.FailedStep, err error) error {
+		previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileFailedRun(&dbState, ignoreList, metricHandler.GetProdMetrics()))
+		return ErrorAndExit(step, err, previewOutput)
+	}
+
 	// Reset the database
 	prodConn, dbHandler, err := database.GetPreviewDatabaseHandler(dbConfig, previewOutput.Warnings)
 	if err != nil {
-		return ErrorAndExit(err, previewOutput, dbName)
+		return fail(output.StepPreviewBranch, err)
 	}
 	if dbHandler == nil {
 		return nil
 	}
 
 	if err := dbHandler.Reset(); err != nil {
-		return ErrorAndExit(err, previewOutput, dbName)
+		return fail(output.StepPreviewBranch, err)
 	}
 	previewConn, err := dbHandler.GetConnectionFields()
 	if err != nil {
-		return ErrorAndExit(err, previewOutput, dbName)
+		return fail(output.StepPreviewBranch, err)
 	}
 
 	// Initialize metrics handler
-	metricHandler, err := metrics.NewMetricsHandler(prodConn.Url, previewConn.Url, &dbConfig, &configFile, previewOutput.Warnings)
+	metricHandler, err = metrics.NewMetricsHandler(prodConn.Url, previewConn.Url, &dbConfig, &configFile, previewOutput.Warnings)
 	if err != nil {
-		return ErrorAndExit(err, previewOutput, dbName)
+		return fail(output.StepMetricsSetup, err)
 	}
+	previewOutput.Production = metricHandler.GetProduction()
 
-	// Apply the migrations
+	// Apply the migrations, keeping their output (and logs) when they fail
 	ctx := cmd.Context()
 	migrationHandler, err := migration.GetMigrationHandler(dbConfig, &previewConn, previewOutput.Warnings)
 	if err != nil {
-		return ErrorAndExit(err, previewOutput, dbName)
+		return fail(output.StepMigrationSetup, err)
 	}
 
-	migrationMessage, err := ApplyMigration(ctx, migrationHandler, metricHandler)
-	if err != nil {
-		previewOutput.Migration = migrationHandler.GetOutput()
-		return ErrorAndExit(err, previewOutput, dbName)
-	}
+	migrationMessage, step, err := ApplyMigration(ctx, migrationHandler, metricHandler)
 	if migrationHandler != nil {
 		previewOutput.Migration = migrationHandler.GetOutput()
+	}
+	if err != nil {
+		return fail(step, err)
 	}
 
 	// Apply the seeding
 	seedHandler, err := seeding.GetSeedingHandler(dbConfig, &dbState, previewConn, previewOutput.Warnings)
 	if err != nil {
 		previewOutput.Seeding = output.NewSeedingOutput()
-		return ErrorAndExit(err, previewOutput, dbName)
+		return fail(output.StepSeedingSetup, err)
 	}
 	defer func() {
 		if seedHandler != nil {
@@ -112,13 +119,14 @@ func reset(cmd *cobra.Command, args []string) error {
 	state := config.NewState()
 	previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileWarningsWithState(&dbState, ignoreList, metricHandler.GetProdMetrics()))
 
-	// Save a new state
+	// Save a new state; the warnings are already reconciled, so a failure here doesn't go through fail
 	state.Databases[dbName] = dbState
 	if statePath != "" {
 		if err := state.Save(statePath); err != nil {
-			return ErrorAndExit(err, previewOutput, dbName)
+			return ErrorAndExit(output.StepStateSave, err, previewOutput)
 		}
 	}
+	previewOutput.Decide()
 
 	if migrationMessage != "" {
 		_, _ = fmt.Fprintln(log.Writer(), "\n"+migrationMessage)
