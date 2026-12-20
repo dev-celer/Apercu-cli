@@ -91,13 +91,14 @@ func (f Finding) MaxOpKind() OpKind {
 }
 
 // Error is a statement that cannot run as written, or whose syntax does not exist on the production version.
-// It is reported like a finding and is non-blocking
 type Error struct {
 	Code    Code   `json:"code" yaml:"code"`
 	Message string `json:"message" yaml:"message"`
 	// Versions is the range on which the error disappear.
 	// Only used if the real version could not be determined from the production database
 	Versions VersionRange `json:"versions" yaml:"versions"`
+	// Relations are the relations the refused statement names, empty when its producer doesn't resolve them.
+	Relations []Relation `json:"relations,omitempty" yaml:"relations,omitempty"`
 }
 
 func (e Error) Error() string {

@@ -92,17 +92,26 @@ func (e *ClassifierEngine) CollectPostMigrationMetrics() error {
 	}
 
 	e.Analysis = pgclassify.AnalyzeWith(catalog, e.thresholds, e.events)
-	for i := range e.Analysis.Statements {
-		statement := &e.Analysis.Statements[i]
-		for _, finding := range statement.Findings {
-			for _, w := range warning.NewFindingWarnings(finding, statement.RawSQL) {
-				e.WarningStore.AddWarning(w)
-				statement.Warnings = append(statement.Warnings, w)
-			}
-		}
-	}
+	addAnalysisWarnings(&e.Analysis, e.WarningStore)
 	slog.Debug("Migration classification complete", "statements", len(e.Analysis.Statements))
 	return nil
+}
+
+// addAnalysisWarnings turns the findings and errors of every statement into warnings, kept both in the store and on
+// the statement. The converters decide which of them become warnings.
+func addAnalysisWarnings(analysis *pgcontract.MigrationAnalysis, store *warning.WarningStore) {
+	for i := range analysis.Statements {
+		statement := &analysis.Statements[i]
+		var warnings []warning.Warning
+		for _, finding := range statement.Findings {
+			warnings = append(warnings, warning.NewFindingWarnings(finding, statement.RawSQL)...)
+		}
+		for _, err := range statement.Errors {
+			warnings = append(warnings, warning.NewErrorWarnings(err, statement.RawSQL)...)
+		}
+		store.AddWarnings(warnings)
+		statement.Warnings = warnings
+	}
 }
 
 func (e *ClassifierEngine) StoreMetricsToOutput(metrics *output.OutputDatabaseMetrics) error {

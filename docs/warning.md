@@ -7,14 +7,14 @@ The channel for events the user should look at, from a missing env var to a lock
 
 ## Boundaries
 - Defines warning kinds and the store, and reconciles them with the state file.
-- Doesn't decide severity for classifier findings. `FindingWarning` is an adapter over a graded `pgcontract.Finding`, and only `WARN` findings with a decided level get through.
+- Doesn't decide severity for classifier findings. `FindingWarning` is an adapter over a graded `pgcontract.Finding`, and only `WARN` findings with a decided level get through. `ErrorWarning` adapts a `pgcontract.Error` whose code was registered with `RegisterErrorCodes` (only V-02), always High.
 
 ## Key ideas
 - **Full code** = `CODE.key` (for example `V-01.public.users`) is a warning's identity across runs. It is what `last_warnings` and `ignored_warnings` are keyed by, so a classifier finding becomes one warning per relation it targets. That lets each relation be ignored separately.
-- A warning must be rebuildable from its state payload. Each code registers a converter, through `init` or `RegisterFindingCodes`, and an unregistered code is dropped silently when the state is read back.
+- A warning must be rebuildable from its state payload. Each code registers a converter, through `init`, `RegisterFindingCodes` or `RegisterErrorCodes`, and an unregistered code is dropped silently when the state is read back.
 - **Idempotent** means the warning comes back on every run for as long as its cause is there.
   - Config, seeding and explain warnings are idempotent. Missing from this run means fixed.
-  - Findings, rewrite and WAL warnings are not. They come from migrations that run once on the preview branch, so they are carried over across later runs until the preview is reset (`reset` starts from an empty state).
+  - Findings, V-02 errors, rewrite and WAL warnings are not. They come from migrations that run once on the preview branch, so they are carried over across later runs until the preview is reset (`reset` starts from an empty state).
 - The store holds one warning per full code: a second one with the same full code replaces the first only if its level is higher.
 - Reconciliation sorts warnings into four buckets, which the report shows:
   - **New**: not reported last run.

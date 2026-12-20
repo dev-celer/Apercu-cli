@@ -6,6 +6,7 @@ import (
 
 	"apercu-cli/internal/pgclassify"
 	"apercu-cli/internal/pgclassify/classifytest"
+	"apercu-cli/internal/pgclassify/stmt"
 	"apercu-cli/internal/pgclassify/validate"
 	"apercu-cli/internal/pgcontract"
 	"apercu-cli/internal/pgparse/ir"
@@ -25,6 +26,15 @@ func errorOf(t *testing.T, analysis pgcontract.StatementAnalysis, code pgcontrac
 	}
 	require.FailNowf(t, "no error", "%s is not among %v", code, analysis.Errors)
 	return pgcontract.Error{}
+}
+
+// relationNames is the qualified name of every relation an error names.
+func relationNames(err pgcontract.Error) []string {
+	names := make([]string, 0, len(err.Relations))
+	for _, relation := range err.Relations {
+		names = append(names, relation.Name.String())
+	}
+	return names
 }
 
 func TestVersionGating(t *testing.T) {
@@ -51,6 +61,7 @@ func TestVersionGating(t *testing.T) {
 			gate := errorOf(t, below, "V-02")
 			assert.Contains(t, gate.Message, test.construct)
 			assert.Contains(t, gate.Message, "requires PostgreSQL "+test.floor.String())
+			assert.Equal(t, []string{"apercu_snapshot_test.orders"}, relationNames(gate), "resolved through the search path")
 			assert.Empty(t, below.Findings, "a statement the server refuses takes no lock")
 			assert.Equal(t, pgcontract.LockNone, below.MaxLock())
 
@@ -77,13 +88,22 @@ func TestVersionGatingIgnoreNotVersionDependent(t *testing.T) {
 	t.Parallel()
 
 	unfloored := ir.Statement{Features: []ir.Feature{{Name: "MADE UP", Since: pgcontract.VersionUnknown}}}
-	errors := validate.VersionGate(pgcontract.Version15, unfloored)
+	errors := validate.VersionGate(stmt.View{Version: pgcontract.Version15, Statement: unfloored})
 	assert.Empty(t, errors)
 
 	floored := ir.Statement{Features: []ir.Feature{{Name: "MADE UP", Since: pgcontract.Version18}}}
-	errors = validate.VersionGate(pgcontract.Version15, floored)
+	errors = validate.VersionGate(stmt.View{Version: pgcontract.Version15, Statement: floored})
 	require.Len(t, errors, 1)
 	assert.Equal(t, pgcontract.Code("V-02"), errors[0].Code)
+	assert.Empty(t, errors[0].Relations, "the statement names no relation")
+}
+
+func TestVersionGateNamesEveryRelation(t *testing.T) {
+	t.Parallel()
+
+	refused := classifytest.Single(t, classifytest.CatalogOn(t, pgcontract.Version17), "VACUUM ONLY orders, users, orders")
+	gate := errorOf(t, refused, validate.GateCode)
+	assert.Equal(t, []string{"apercu_snapshot_test.orders", "apercu_snapshot_test.users"}, relationNames(gate), "each relation once, in statement order")
 }
 
 func TestMigrationVersion(t *testing.T) {

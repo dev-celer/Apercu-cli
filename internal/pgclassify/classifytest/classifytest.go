@@ -291,13 +291,27 @@ func CarriedOverFromState(t *testing.T, finding pgcontract.Finding) int {
 	finding.Severity = pgcontract.SeverityWarn
 	finding.Level = pgcontract.LevelLow
 
+	return carriedOver(t, finding.Code, warning.NewFindingWarnings(finding, ""))
+}
+
+// ErrorCarriedOverFromState is CarriedOverFromState for the warnings of an error.
+func ErrorCarriedOverFromState(t *testing.T, e pgcontract.Error) int {
+	t.Helper()
+
+	return carriedOver(t, e.Code, warning.NewErrorWarnings(e, ""))
+}
+
+// carriedOver stores the warnings as the last run's, then counts those reconciliation rebuilds and carries over.
+func carriedOver(t *testing.T, code pgcontract.Code, warnings []warning.Warning) int {
+	t.Helper()
+
 	dbState := config.NewDatabaseState()
-	for _, w := range warning.NewFindingWarnings(finding, "") {
+	for _, w := range warnings {
 		state, err := w.GetStateValues()
 		require.NoError(t, err)
 		dbState.LastWarnings[w.GetFullCode()] = state
 	}
-	require.NotEmpty(t, dbState.LastWarnings, "test setup: %s produced no warning", finding.Code)
+	require.NotEmpty(t, dbState.LastWarnings, "test setup: %s produced no warning", code)
 
 	store := warning.NewWarningStore()
 	store.ReconcileWarningsWithState(&dbState, nil, nil)

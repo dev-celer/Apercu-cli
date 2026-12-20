@@ -16,8 +16,9 @@ import (
 )
 
 func init() {
-	warning.RegisterFindingCodes(QueueRiskCode, GateCode, NullableKeyCode, MaintenanceStatementCode,
+	warning.RegisterFindingCodes(QueueRiskCode, NullableKeyCode, MaintenanceStatementCode,
 		IndexRenameCode, PartitionOfCode, ExtensionScriptCode, HeldLockExposureCode)
+	warning.RegisterErrorCodes(GateCode)
 }
 
 // HeldLockExposureCode is a relation the transaction already holds under a blocking lock while a later statement of the
@@ -77,19 +78,39 @@ func unboundedReason(timeout session.Timeout) string {
 const GateCode pgcontract.Code = "V-02"
 
 // VersionGate checks that a statement is compatible with the production version, and emit errors if it isn't the case.
-func VersionGate(version pgcontract.Version, statement ir.Statement) []pgcontract.Error {
+// Each error carries the relations the statement names, resolved from the IR since the refused statement keeps no findings.
+func VersionGate(view stmt.View) []pgcontract.Error {
 	var errors []pgcontract.Error
+	var relations []pgcontract.Relation
 
-	for _, feature := range statement.Features {
-		if version != pgcontract.VersionUnknown && version < feature.Since {
-			errors = append(errors, pgcontract.Error{
-				Code:    GateCode,
-				Message: fmt.Sprintf("%s requires PostgreSQL %s, production runs %s", feature.Name, feature.Since, version),
-			})
+	for _, feature := range view.Statement.Features {
+		if view.Version == pgcontract.VersionUnknown || view.Version >= feature.Since {
+			continue
 		}
+		// Resolved on the first refusal, shared by the others
+		if relations == nil {
+			relations = namedRelations(view)
+		}
+		errors = append(errors, pgcontract.Error{
+			Code:      GateCode,
+			Message:   fmt.Sprintf("%s requires PostgreSQL %s, production runs %s", feature.Name, feature.Since, view.Version),
+			Relations: relations,
+		})
 	}
 
 	return errors
+}
+
+// namedRelations is every distinct relation the statement names, in the order it names them.
+func namedRelations(view stmt.View) []pgcontract.Relation {
+	var relations []pgcontract.Relation
+	for _, info := range view.Relations {
+		relation := stmt.Contract(info)
+		if !slices.Contains(relations, relation) {
+			relations = append(relations, relation)
+		}
+	}
+	return relations
 }
 
 // MigrationVersions narrows a versionRange from the statements, used only when the production version isn't available.

@@ -7,7 +7,7 @@ Checks that only make sense across a statement's findings or its context, run af
 
 ## Key ideas
 - V-01 **unbounded queue**: a write-blocking lock on an existing relation with no usable `lock_timeout` (and no `NOWAIT`). Raised at `HIGH` directly, without production grading.
-- V-02 **version gate**: syntax the production version refuses. It's an error, and it clears the statement's findings. Also narrows the migration's version range when production's version is unknown.
+- V-02 **version gate**: syntax the production version refuses. It's an error, and it clears the statement's findings, so the relations it carries are resolved from the IR. Registered with `RegisterErrorCodes`, it becomes a High warning per relation, the only error that does. Also narrows the migration's version range when production's version is unknown.
 - V-03: an `ATTACH PARTITION` whose CHECK on a nullable key can't prove the bound, so the partition gets scanned.
 - V-04: `VACUUM FULL` or `CLUSTER` inside a migration.
 - V-05: `ALTER TABLE … RENAME` on an index. `ALTER INDEX` takes a weaker lock.

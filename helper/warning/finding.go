@@ -40,11 +40,7 @@ func (w *FindingWarning) GetCode() Code {
 }
 
 func (w *FindingWarning) GetFullCode() string {
-	// A finding without target has no relation to key on
-	if w.relation == (helper.FullRelationName{}) {
-		return string(w.GetCode())
-	}
-	return fmt.Sprintf("%s.%s", w.GetCode(), FormatKey(w.relation.String()))
+	return relationFullCode(w.GetCode(), w.relation)
 }
 
 func (w *FindingWarning) GetIsIdempotent() bool {
@@ -70,9 +66,17 @@ func (w *FindingWarning) GetQuery() *helper.QueryWithAffectedTables {
 	return w.query
 }
 
+// relationFullCode keys a warning on the relation it is reported on, the bare code when there is none.
+func relationFullCode(code Code, relation helper.FullRelationName) string {
+	if relation == (helper.FullRelationName{}) {
+		return string(code)
+	}
+	return fmt.Sprintf("%s.%s", code, FormatKey(relation.String()))
+}
+
 // NewFindingWarnings converts a finding into one warning per distinct target relation, so each relation
 // can be ignored on its own. Only graded WARN findings are converted for now.
-func NewFindingWarnings(f pgcontract.Finding, sql string) []*FindingWarning {
+func NewFindingWarnings(f pgcontract.Finding, sql string) []Warning {
 	if f.Severity != pgcontract.SeverityWarn || !f.Level.Decided() {
 		return nil
 	}
@@ -91,10 +95,10 @@ func NewFindingWarnings(f pgcontract.Finding, sql string) []*FindingWarning {
 	}
 
 	if len(relations) == 0 {
-		return []*FindingWarning{{finding: f, query: &q}}
+		return []Warning{&FindingWarning{finding: f, query: &q}}
 	}
 
-	warnings := make([]*FindingWarning, 0, len(relations))
+	warnings := make([]Warning, 0, len(relations))
 	for _, relation := range relations {
 		warnings = append(warnings, &FindingWarning{
 			finding:  f,
@@ -122,11 +126,5 @@ func findingWarningConverter(state json.RawMessage, _ *metrics.DatabaseMetrics) 
 
 // RegisterFindingCodes makes the warnings of these finding codes rebuildable from the state file.
 func RegisterFindingCodes(codes ...pgcontract.Code) {
-	for _, c := range codes {
-		if _, exists := warningConverter[Code(c)]; exists {
-			slog.Debug("finding code already has a converter, skipping", "code", c)
-			continue
-		}
-		warningConverter[Code(c)] = findingWarningConverter
-	}
+	registerConverter(findingWarningConverter, codes...)
 }

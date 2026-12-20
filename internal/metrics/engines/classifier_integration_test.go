@@ -75,6 +75,36 @@ func TestClassifierEngine_WarnsOnBlockingStatements(t *testing.T) {
 	}
 }
 
+// Syntax production's version refuses gives a High warning on every relation the statement names.
+func TestClassifierEngine_WarnsOnRefusedSyntax(t *testing.T) {
+	db := classifytest.StartPostgres(t, 16)
+	_, err := db.Exec(`CREATE TABLE public.orders (id bigint PRIMARY KEY, status text GENERATED ALWAYS AS ('x') STORED);
+		CREATE TABLE public.customers (id bigint PRIMARY KEY)`)
+	require.NoError(t, err)
+
+	store := warning.NewWarningStore()
+	engine, err := NewClassifierEngine(db, db, nil, store)
+	require.NoError(t, err)
+	require.NoError(t, engine.CollectPreMigrationMetrics())
+
+	// PostgreSQL 16 refuses both, so they only reach the classifier through the proxy logs.
+	engine.SendPgProxyLogs(proxyLogs(t,
+		"ALTER TABLE public.orders ALTER COLUMN status SET EXPRESSION AS ('y')",
+		"VACUUM ONLY public.orders, public.customers",
+	))
+	require.NoError(t, engine.CollectPostMigrationMetrics())
+
+	require.Len(t, engine.Analysis.Statements, 2)
+	assert.Len(t, engine.Analysis.Statements[0].Warnings, 1)
+	assert.Len(t, engine.Analysis.Statements[1].Warnings, 2)
+
+	for _, w := range store.GetWarnings() {
+		assert.IsType(t, &warning.ErrorWarning{}, w)
+		assert.Equal(t, warning.WarningLevelHigh, w.GetLevel())
+	}
+	assert.ElementsMatch(t, []string{"V-02.public.orders", "V-02.public.customers"}, fullCodes(store.GetWarnings()), "one warning per relation, across statements")
+}
+
 func TestClassifierEngine_RejectsInvalidGrading(t *testing.T) {
 	small, large := int64(10), int64(5)
 	dbConfig := &config.Database{Grading: &config.DatabaseGrading{

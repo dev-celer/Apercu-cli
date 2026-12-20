@@ -5,6 +5,7 @@ import (
 	"apercu-cli/helper"
 	"apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning_interface"
+	"apercu-cli/internal/pgcontract"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -65,6 +66,17 @@ func rebuildWarning(fullCode string, state json.RawMessage, prodMetrics *metrics
 		return nil
 	}
 	return w
+}
+
+// registerConverter gives each code the converter, keeping the one a code already has.
+func registerConverter(converter func(state json.RawMessage, prodMetrics *metrics.DatabaseMetrics) Warning, codes ...pgcontract.Code) {
+	for _, c := range codes {
+		if _, exists := warningConverter[Code(c)]; exists {
+			slog.Debug("code already has a converter, skipping", "code", c)
+			continue
+		}
+		warningConverter[Code(c)] = converter
+	}
 }
 
 // codeOf is the code of a full code, CODE.key.

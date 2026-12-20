@@ -17,7 +17,7 @@ The shared vocabulary of the migration analysis: lock modes, operation kinds, fi
   - `LevelUnset` means "not graded yet". It is the normal state of most findings until production statistics are applied.
 - **Grading = Workload × Traffic.** Workload is how much data the operation touches. Traffic is how busy the relation is for the activity the lock blocks. The matrix in `grade.go` maps the pair to a level, and its unset cells mean "information, not a warning".
 - `GradingSource` says where a level's data points came from. Its ordinals run `PROD < DEFAULT < PIN`, so `max()` over the data points gives the finding's source.
-- `Error` is a statement the server would refuse, or syntax that doesn't exist on the production version. It is reported but never blocks. When production's version is unknown, `VersionRange` says on which versions the error would go away.
+- `Error` is a statement the server would refuse, or syntax that doesn't exist on the production version. It can carry the relations its statement names. When production's version is unknown, `VersionRange` says on which versions the error would go away.
 - A `LockEnvelope` stretches a lock from the statement that takes it to the end of its transaction. `Covered` means the transaction already blocked everything this lock blocks.
 
 ## Decisions and traps

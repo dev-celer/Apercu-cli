@@ -76,7 +76,7 @@ func (c *Classifier) classify(statement ir.Statement, context session.Context, r
 	c.shadow.Declare(ruled.Scope)
 
 	// Server refusal checks
-	refusals := validate.VersionGate(c.State().Version(), statement)
+	refusals := validate.VersionGate(ruled.View)
 	analysis.Errors = append(analysis.Errors, refusals...)
 	if len(refusals) > 0 {
 		analysis.Findings = nil

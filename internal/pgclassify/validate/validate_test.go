@@ -895,9 +895,15 @@ func TestUnprovenNullableKeyCreatedByMigration(t *testing.T) {
 func TestValidationCodesRebuiltFromState(t *testing.T) {
 	t.Parallel()
 
-	codes := []pgcontract.Code{validate.QueueRiskCode, validate.GateCode, validate.NullableKeyCode,
+	codes := []pgcontract.Code{validate.QueueRiskCode, validate.NullableKeyCode,
 		validate.MaintenanceStatementCode, validate.IndexRenameCode, validate.PartitionOfCode, validate.ExtensionScriptCode}
 	for _, code := range codes {
 		assert.Equalf(t, 1, classifytest.CarriedOverFromState(t, pgcontract.Finding{Code: code}), "%s is not registered", code)
 	}
+
+	gate := pgcontract.Error{Code: validate.GateCode, Relations: []pgcontract.Relation{
+		pgcontract.NewRelation("public", "orders", pgcontract.RelationKindTable),
+		pgcontract.NewRelation("public", "users", pgcontract.RelationKindTable),
+	}}
+	assert.Equal(t, 2, classifytest.ErrorCarriedOverFromState(t, gate), "V-02 is not registered")
 }

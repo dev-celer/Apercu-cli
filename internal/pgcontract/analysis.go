@@ -132,8 +132,7 @@ type MigrationAnalysis struct {
 	Versions VersionRange `json:"versions" yaml:"versions"`
 }
 
-// Errors is every error the migration produced, in statement order. They are reported and never
-// block approval, so the roll-up that presents them needs them flattened.
+// Errors is every error the migration produced, in statement order, flattened for the roll-up that presents them.
 func (m MigrationAnalysis) Errors() []Error {
 	var errors []Error
 	for _, statement := range m.Statements {
