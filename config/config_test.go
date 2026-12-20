@@ -36,6 +36,8 @@ func TestLoadConfig_Valid(t *testing.T) {
 	assert.True(t, db.ExplainQuery.DisableAutoQueriesFetch)
 
 	assert.Equal(t, []DatabaseSeed{{Path: "./seeds/data.sql", SeedOn: DatabaseSeedTypeAlways}}, db.Seed)
+
+	assert.Equal(t, []string{"HIGH_WAL_VOLUME", "V-01.public.users"}, db.IgnoreWarnings)
 }
 
 func TestLoadConfig_Minimal(t *testing.T) {
@@ -47,6 +49,7 @@ func TestLoadConfig_Minimal(t *testing.T) {
 	assert.Nil(t, db.Migration)
 	assert.Empty(t, db.Seed)
 	assert.False(t, db.ExplainQuery.DisableAutoQueriesFetch)
+	assert.Nil(t, db.IgnoreWarnings)
 }
 
 func TestLoadConfig_MissingFile(t *testing.T) {

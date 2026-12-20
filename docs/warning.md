@@ -20,9 +20,10 @@ The channel for events the user should look at, from a missing env var to a lock
   - **New**: not reported last run.
   - **Still open**: reported last run too, or carried over.
   - **Fixed**: reported last run, idempotent, not reproduced.
-  - **Ignored**: every entry of `ignored_warnings`.
+  - **Ignored**: every entry of `ignored_warnings` (source `pr`), and the warnings reported or carried over that match `apercu.yaml`'s `ignore_warnings` (source `config`).
 - `ignored_warnings` is written by the GitHub Action. The CLI only reads it. An ignored warning is neither reported nor written to `last_warnings`, whatever its idempotency. It shows as ignored, not fixed.
 - A non-idempotent warning is never reproduced, so un-ignoring it alone would lose it. While ignored, its payload is parked in `ignored_last_warnings` (CLI-owned). Once it leaves `ignored_warnings`, it moves back to `last_warnings` and shows as still open. An idempotent warning is not parked: the next run reproduces it as new.
+- A warning ignored in the config is not reported but stays in `last_warnings`, so a carried-over one shows as still open once its entry is removed. Only an ignore on the PR keeps a gone idempotent warning out of Fixed. Ignored on both, it follows the PR path (parked) and is listed as `config`.
 - `warning_interface` exists only so `pgcontract` can reference `Warning` without importing this package.
 
 ## Decisions and traps

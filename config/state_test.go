@@ -21,36 +21,22 @@ func TestStateSaveAndLoad(t *testing.T) {
 				AppliedSeeds: []SeedState{
 					{Name: "seed1.sql", Hash: "abc123"},
 					{Name: "seed2.sql", Hash: "def456"}},
+				IgnoredLastWarnings: map[string]json.RawMessage{"V-01.public.users": json.RawMessage(`{"relation":"public.users"}`)},
 			},
 		},
 	}
 
 	err := original.Save(path)
 	require.NoError(t, err)
-
-	loaded, err := GetState(path)
-	require.NoError(t, err)
-
-	assert.Equal(t, original.Databases["mydb"].AppliedSeeds, loaded.Databases["mydb"].AppliedSeeds)
-}
-
-func TestStateSaveAndLoad_IgnoredLastWarnings(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "state.json")
-
-	original := NewState()
-	dbState := NewDatabaseState()
-	dbState.IgnoredLastWarnings["V-01.public.users"] = json.RawMessage(`{"relation":"public.users"}`)
-	original.Databases["mydb"] = dbState
-
-	require.NoError(t, original.Save(path))
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Contains(t, string(content), `"ignored_last_warnings":{"V-01.public.users":`)
 
 	loaded, err := GetState(path)
 	require.NoError(t, err)
-	assert.Equal(t, dbState.IgnoredLastWarnings, loaded.Databases["mydb"].IgnoredLastWarnings)
+
+	assert.Equal(t, original.Databases["mydb"].AppliedSeeds, loaded.Databases["mydb"].AppliedSeeds)
+	assert.Equal(t, original.Databases["mydb"].IgnoredLastWarnings, loaded.Databases["mydb"].IgnoredLastWarnings)
 }
 
 func TestGetState_NonExistent(t *testing.T) {

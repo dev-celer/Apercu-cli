@@ -44,6 +44,11 @@ func preview(cmd *cobra.Command, args []string) error {
 		dbName = name
 		break
 	}
+	ignoreList, err := warning.NewIgnoreList(dbConfig.IgnoreWarnings)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	previewOutput := output.NewPreviewOutput()
 
 	// Get state
@@ -128,7 +133,7 @@ func preview(cmd *cobra.Command, args []string) error {
 	}
 
 	// Reconcile warnings with the state
-	previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileWarningsWithState(&dbState, metricHandler.GetProdMetrics()))
+	previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileWarningsWithState(&dbState, ignoreList, metricHandler.GetProdMetrics()))
 
 	// Save the state
 	state.Databases[dbName] = dbState

@@ -17,7 +17,8 @@ const (
 type IgnoreSource string
 
 const (
-	IgnoredOnPR IgnoreSource = "pr"
+	IgnoredOnPR     IgnoreSource = "pr"
+	IgnoredInConfig IgnoreSource = "config"
 )
 
 type IgnoredWarning struct {
@@ -45,17 +46,38 @@ func (b Buckets) Status() map[string]WarningStatus {
 	return status
 }
 
+// statePayload is a warning's state payload: raw JSON, decoded into plain values for YAML.
+type statePayload json.RawMessage
+
+func (p statePayload) MarshalJSON() ([]byte, error) {
+	return json.RawMessage(p).MarshalJSON()
+}
+
+func (p statePayload) MarshalYAML() (any, error) {
+	var v any
+	err := json.Unmarshal(p, &v)
+	return v, err
+}
+
+func payloadOf(w Warning) (statePayload, error) {
+	v, err := w.GetStateValues()
+	if err != nil {
+		return nil, fmt.Errorf("failed to serialize warning %s: %w", w.GetFullCode(), err)
+	}
+	return statePayload(v), nil
+}
+
 // Warnings serialises as full code to state payload, the format of the state file.
 type Warnings []Warning
 
-func (ws Warnings) toState() (map[string]json.RawMessage, error) {
-	state := make(map[string]json.RawMessage, len(ws))
+func (ws Warnings) toState() (map[string]statePayload, error) {
+	state := make(map[string]statePayload, len(ws))
 	for _, w := range ws {
-		v, err := w.GetStateValues()
+		p, err := payloadOf(w)
 		if err != nil {
-			return nil, fmt.Errorf("failed to serialize warning %s: %w", w.GetFullCode(), err)
+			return nil, err
 		}
-		state[w.GetFullCode()] = v
+		state[w.GetFullCode()] = p
 	}
 	return state, nil
 }
@@ -69,17 +91,7 @@ func (ws Warnings) MarshalJSON() ([]byte, error) {
 }
 
 func (ws Warnings) MarshalYAML() (any, error) {
-	state, err := ws.toState()
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]any, len(state))
-	for fullCode, raw := range state {
-		if out[fullCode], err = payloadToAny(fullCode, raw); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return ws.toState()
 }
 
 // IgnoredWarnings serialises as full code to where it was ignored and its state payload.
@@ -87,30 +99,23 @@ type IgnoredWarnings []IgnoredWarning
 
 type ignoredWarningState struct {
 	Source  IgnoreSource `json:"source" yaml:"source"`
-	Payload any          `json:"payload" yaml:"payload"`
+	Payload statePayload `json:"payload" yaml:"payload"`
 }
 
-func (ws IgnoredWarnings) toState(decodePayload bool) (map[string]ignoredWarningState, error) {
+func (ws IgnoredWarnings) toState() (map[string]ignoredWarningState, error) {
 	state := make(map[string]ignoredWarningState, len(ws))
 	for _, iw := range ws {
-		fullCode := iw.Warning.GetFullCode()
-		raw, err := iw.Warning.GetStateValues()
+		p, err := payloadOf(iw.Warning)
 		if err != nil {
-			return nil, fmt.Errorf("failed to serialize warning %s: %w", fullCode, err)
+			return nil, err
 		}
-		var payload any = raw
-		if decodePayload {
-			if payload, err = payloadToAny(fullCode, raw); err != nil {
-				return nil, err
-			}
-		}
-		state[fullCode] = ignoredWarningState{Source: iw.Source, Payload: payload}
+		state[iw.Warning.GetFullCode()] = ignoredWarningState{Source: iw.Source, Payload: p}
 	}
 	return state, nil
 }
 
 func (ws IgnoredWarnings) MarshalJSON() ([]byte, error) {
-	state, err := ws.toState(false)
+	state, err := ws.toState()
 	if err != nil {
 		return nil, err
 	}
@@ -118,14 +123,5 @@ func (ws IgnoredWarnings) MarshalJSON() ([]byte, error) {
 }
 
 func (ws IgnoredWarnings) MarshalYAML() (any, error) {
-	return ws.toState(true)
-}
-
-// payloadToAny decodes a state payload into plain values, for YAML output.
-func payloadToAny(fullCode string, raw json.RawMessage) (any, error) {
-	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return nil, fmt.Errorf("failed to serialize warning %s: %w", fullCode, err)
-	}
-	return v, nil
+	return ws.toState()
 }

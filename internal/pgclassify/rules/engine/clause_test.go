@@ -102,7 +102,7 @@ func TestClauseCodesRebuiltFromState(t *testing.T) {
 		}
 
 		store := warning.NewWarningStore()
-		store.ReconcileWarningsWithState(&dbState, nil)
+		store.ReconcileWarningsWithState(&dbState, nil, nil)
 		assert.Lenf(t, store.GetWarningsRaw(), 1, "%s is not registered", code)
 	}
 }

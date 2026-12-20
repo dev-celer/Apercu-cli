@@ -4,7 +4,6 @@ import (
 	"apercu-cli/config"
 	"apercu-cli/helper"
 	"apercu-cli/internal/pgcontract"
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -135,11 +134,7 @@ func TestFindingWarningConverter_UnregisteredCodeSkipped(t *testing.T) {
 	f.Code = "R-TEST-UNREGISTERED"
 	w := NewFindingWarnings(f, "q")[0]
 
-	store := WarningStore{
-		Warnings:         make([]Warning, 0),
-		rawStateWarnings: map[string]json.RawMessage{w.GetFullCode(): mustState(t, w)},
-	}
-	assert.Empty(t, store.PopulateRawStateWarnings(nil))
+	assert.Nil(t, rebuildWarning(w.GetFullCode(), mustState(t, w), nil))
 }
 
 func TestReconcile_FindingIgnoredPerRelation(t *testing.T) {
@@ -158,7 +153,7 @@ func TestReconcile_FindingIgnoredPerRelation(t *testing.T) {
 		store.AddWarning(w)
 	}
 
-	b := store.ReconcileWarningsWithState(&dbState, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
 	assert.Equal(t, Warnings{users}, b.New, "users is new")
 	assert.Equal(t, IgnoredWarnings{{Warning: orders, Source: IgnoredOnPR}}, b.Ignored, "orders was reported last run and is now ignored")
 	assert.Equal(t, []Warning{users}, store.GetWarningsRaw(), "only orders is filtered out")

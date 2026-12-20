@@ -3,6 +3,7 @@ package commands
 import (
 	"apercu-cli/config"
 	"apercu-cli/helper"
+	"apercu-cli/helper/warning"
 	"apercu-cli/internal/database"
 	"apercu-cli/internal/metrics"
 	"apercu-cli/internal/migration"
@@ -41,6 +42,11 @@ func reset(cmd *cobra.Command, args []string) error {
 		dbName = name
 		dbConfig = db
 		break
+	}
+	ignoreList, err := warning.NewIgnoreList(dbConfig.IgnoreWarnings)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	previewOutput := output.NewPreviewOutput()
 
@@ -104,7 +110,7 @@ func reset(cmd *cobra.Command, args []string) error {
 
 	// Reconcile warnings with the state
 	state := config.NewState()
-	previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileWarningsWithState(&dbState, metricHandler.GetProdMetrics()))
+	previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileWarningsWithState(&dbState, ignoreList, metricHandler.GetProdMetrics()))
 
 	// Save a new state
 	state.Databases[dbName] = dbState

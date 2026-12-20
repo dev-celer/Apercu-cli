@@ -300,6 +300,6 @@ func CarriedOverFromState(t *testing.T, finding pgcontract.Finding) int {
 	require.NotEmpty(t, dbState.LastWarnings, "test setup: %s produced no warning", finding.Code)
 
 	store := warning.NewWarningStore()
-	store.ReconcileWarningsWithState(&dbState, nil)
+	store.ReconcileWarningsWithState(&dbState, nil, nil)
 	return len(store.GetWarningsRaw())
 }

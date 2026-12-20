@@ -51,48 +51,36 @@ func FormatKey(key string) string {
 	return key
 }
 
-func (s *WarningStore) PopulateRawStateWarnings(prodMetrics *metrics.DatabaseMetrics) []Warning {
-	warnings := make([]Warning, 0)
-	slog.Debug("Converting state to warnings")
-
-	for _, fullCode := range slices.Sorted(maps.Keys(s.rawStateWarnings)) {
-		if w := rebuildWarning(fullCode, s.rawStateWarnings[fullCode], prodMetrics); w != nil {
-			warnings = append(warnings, w)
-		}
-	}
-
-	s.rawStateWarnings = make(map[string]json.RawMessage)
-	return warnings
-}
-
 // rebuildWarning rebuilds a warning from its state payload, nil when its code has no converter or the payload is unusable.
 func rebuildWarning(fullCode string, state json.RawMessage, prodMetrics *metrics.DatabaseMetrics) Warning {
-	code, key, _ := strings.Cut(fullCode, ".")
-	slog.Debug("handling warning", "code", code, "key", key)
-
-	f, ok := warningConverter[Code(code)]
+	f, ok := warningConverter[codeOf(fullCode)]
 	if !ok {
-		slog.Debug("unknown code", "code", code)
+		slog.Debug("unknown code", "fullCode", fullCode)
 		return nil
 	}
 
 	w := f(state, prodMetrics)
 	if isNilWarning(w) {
-		slog.Debug("warning could not be rebuilt from state", "code", code, "key", key)
+		slog.Debug("warning could not be rebuilt from state", "fullCode", fullCode)
 		return nil
 	}
 	return w
 }
 
+// codeOf is the code of a full code, CODE.key.
+func codeOf(fullCode string) Code {
+	code, _, _ := strings.Cut(fullCode, ".")
+	return Code(code)
+}
+
 var warningConverter map[Code]func(state json.RawMessage, prodMetrics *metrics.DatabaseMetrics) Warning = make(map[Code]func(state json.RawMessage, prodMetrics *metrics.DatabaseMetrics) Warning)
 
 type WarningStore struct {
-	Warnings         []Warning `json:"warnings" yaml:"warnings"`
-	rawStateWarnings map[string]json.RawMessage
+	Warnings []Warning `json:"warnings" yaml:"warnings"`
 }
 
 func NewWarningStore() *WarningStore {
-	return &WarningStore{Warnings: make([]Warning, 0), rawStateWarnings: make(map[string]json.RawMessage)}
+	return &WarningStore{Warnings: make([]Warning, 0)}
 }
 
 // AddWarning adds a warning, merged with any entry of the same full code: the higher level is kept, the first one on a tie.
@@ -100,7 +88,8 @@ func (s *WarningStore) AddWarning(w Warning) {
 	if isNilWarning(w) {
 		return
 	}
-	i := slices.IndexFunc(s.Warnings, func(e Warning) bool { return e.GetFullCode() == w.GetFullCode() })
+	fullCode := w.GetFullCode()
+	i := slices.IndexFunc(s.Warnings, func(e Warning) bool { return e.GetFullCode() == fullCode })
 	switch {
 	case i == -1:
 		s.Warnings = append(s.Warnings, w)
@@ -164,58 +153,30 @@ func (s *WarningStore) GetWarnings() []Warning {
 	return s.Warnings
 }
 
-// ReconcileWarningsWithState sorts this run's warnings into buckets against the last run's state, then updates the state:
-//   - New: reported this run, not last run.
-//   - Open: reported this run and last run, or carried over: reported last run, not reproduced, not idempotent.
-//   - Fixed: reported last run, not reproduced, idempotent.
-//   - Ignored: every warning of ignored_warnings. It is neither reported nor written to last_warnings.
-//
-// An idempotent warning comes back on every run while its cause is there, so one missing from this run is fixed.
-// A non-idempotent warning comes from a migration that ran once on the preview, so it is kept until the preview is reset.
-// Being never reproduced, an ignored non-idempotent warning is parked in ignored_last_warnings, and moved back to
-// last_warnings once it is no longer ignored, which makes it open again.
-// The store is left with the reported warnings: New, then Open.
-func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, prodMetrics *metrics.DatabaseMetrics) Buckets {
-	if state == nil {
-		return Buckets{New: slices.Clone(s.Warnings)}
-	}
+// ReconcileWarningsWithState sorts this run's warnings into the New, Open, Fixed and Ignored buckets against the last
+// run's state (rules in docs/warning.md), then updates the state. Parked warnings count as reported last run, so one no
+// longer ignored is open again. The store is left with the reported warnings: this run's, then the carried-over ones.
+func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, ignore IgnoreList, prodMetrics *metrics.DatabaseMetrics) Buckets {
+	last := make(map[string]json.RawMessage, len(state.LastWarnings)+len(state.IgnoredLastWarnings))
+	maps.Copy(last, state.IgnoredLastWarnings)
+	maps.Copy(last, state.LastWarnings)
 
 	var b Buckets
-	isIgnored := func(fullCode string) bool {
-		_, ok := state.IgnoredWarnings[fullCode]
-		return ok
-	}
-	last := maps.Clone(state.LastWarnings)
-	if last == nil {
-		last = make(map[string]json.RawMessage)
-	}
-	parked := make(map[string]json.RawMessage)
+	var reported, kept, parked []Warning
 	ignored := make(map[string]Warning)
-
-	// Parked warnings no longer ignored are restored as reported last run
-	for fullCode, payload := range state.IgnoredLastWarnings {
-		if _, ok := last[fullCode]; !ok && !isIgnored(fullCode) {
-			last[fullCode] = payload
-		}
-	}
-
-	// Warnings reported this run
-	reported := make([]Warning, 0, len(s.Warnings))
-	for _, w := range s.Warnings {
+	classify := func(w Warning, reproduced, wasReported bool) {
 		fullCode := w.GetFullCode()
-		_, wasReported := last[fullCode]
-		delete(last, fullCode)
-
 		switch {
-		case isIgnored(fullCode):
+		case isIgnoredOnPR(state, fullCode):
 			ignored[fullCode] = w
 			if !w.GetIsIdempotent() {
-				if v, err := w.GetStateValues(); err != nil {
-					slog.Error("Failed to park ignored warning in state", "code", fullCode, "error", err)
-				} else {
-					parked[fullCode] = v
-				}
+				parked = append(parked, w)
 			}
+		case !reproduced && w.GetIsIdempotent():
+			b.Fixed = append(b.Fixed, w)
+		case ignore.Matches(fullCode):
+			ignored[fullCode] = w
+			kept = append(kept, w)
 		case wasReported:
 			b.Open = append(b.Open, w)
 			reported = append(reported, w)
@@ -225,39 +186,15 @@ func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, p
 		}
 	}
 
-	// Warnings reported last run that this run didn't reproduce
-	for _, fullCode := range slices.Sorted(maps.Keys(last)) {
-		w := rebuildWarning(fullCode, last[fullCode], prodMetrics)
-		if w == nil {
-			continue
-		}
-
-		switch {
-		case isIgnored(fullCode):
-			ignored[fullCode] = w
-			if !w.GetIsIdempotent() {
-				parked[fullCode] = last[fullCode]
-			}
-		case w.GetIsIdempotent():
-			b.Fixed = append(b.Fixed, w)
-		default:
-			b.Open = append(b.Open, w)
-			reported = append(reported, w)
-		}
+	// Warnings reported this run, then those reported last run that this run didn't reproduce
+	for _, w := range s.Warnings {
+		_, wasReported := last[w.GetFullCode()]
+		delete(last, w.GetFullCode())
+		classify(w, true, wasReported)
 	}
-
-	// Parked warnings still ignored stay parked
-	for fullCode, payload := range state.IgnoredLastWarnings {
-		if !isIgnored(fullCode) {
-			continue
-		}
-		if _, ok := parked[fullCode]; !ok {
-			parked[fullCode] = payload
-		}
-		if _, ok := ignored[fullCode]; !ok {
-			if w := rebuildWarning(fullCode, payload, prodMetrics); w != nil {
-				ignored[fullCode] = w
-			}
+	for _, fullCode := range slices.Sorted(maps.Keys(last)) {
+		if w := rebuildWarning(fullCode, last[fullCode], prodMetrics); w != nil {
+			classify(w, false, true)
 		}
 	}
 
@@ -271,54 +208,42 @@ func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, p
 		}
 	}
 	for _, fullCode := range slices.Sorted(maps.Keys(ignored)) {
-		b.Ignored = append(b.Ignored, IgnoredWarning{Warning: ignored[fullCode], Source: IgnoredOnPR})
+		source := IgnoredOnPR
+		if ignore.Matches(fullCode) {
+			source = IgnoredInConfig
+		}
+		b.Ignored = append(b.Ignored, IgnoredWarning{Warning: ignored[fullCode], Source: source})
 	}
 
-	// Update the store and the state
 	s.Warnings = reported
-	state.LastWarnings = make(map[string]json.RawMessage, len(reported))
-	for _, w := range reported {
+	state.LastWarnings = stateOf(slices.Concat(reported, kept))
+	state.IgnoredLastWarnings = stateOf(parked)
+	return b
+}
+
+func isIgnoredOnPR(state *config.DatabaseState, fullCode string) bool {
+	_, ok := state.IgnoredWarnings[fullCode]
+	return ok
+}
+
+// stateOf maps warnings' full codes to their state payloads, skipping the ones that fail to serialise.
+func stateOf(ws []Warning) map[string]json.RawMessage {
+	state := make(map[string]json.RawMessage, len(ws))
+	for _, w := range ws {
 		v, err := w.GetStateValues()
 		if err != nil {
-			slog.Error("Failed to store warnings to state", "code", w.GetFullCode(), "error", err)
+			slog.Error("Failed to store warning to state", "code", w.GetFullCode(), "error", err)
 			continue
 		}
-		state.LastWarnings[w.GetFullCode()] = v
+		state[w.GetFullCode()] = v
 	}
-	state.IgnoredLastWarnings = parked
-	return b
+	return state
 }
 
 func (s *WarningStore) MarshalJSON() (data []byte, err error) {
 	return Warnings(s.Warnings).MarshalJSON()
 }
 
-func (s *WarningStore) UnmarshalJSON(data []byte) error {
-	var state map[string]json.RawMessage
-	if err := json.Unmarshal(data, &state); err != nil {
-		return err
-	}
-	s.rawStateWarnings = state
-	return nil
-}
-
 func (s *WarningStore) MarshalYAML() (any, error) {
 	return Warnings(s.Warnings).MarshalYAML()
-}
-
-func (s *WarningStore) UnmarshalYAML(unmarshal func(any) error) error {
-	var decoded map[string]any
-	if err := unmarshal(&decoded); err != nil {
-		return err
-	}
-	state := make(map[string]json.RawMessage, len(decoded))
-	for fullCode, v := range decoded {
-		raw, err := json.Marshal(v)
-		if err != nil {
-			return fmt.Errorf("failed to deserialize warning %s: %w", fullCode, err)
-		}
-		state[fullCode] = raw
-	}
-	s.rawStateWarnings = state
-	return nil
 }

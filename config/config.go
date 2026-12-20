@@ -60,6 +60,8 @@ type Database struct {
 	Seed          []DatabaseSeed         `yaml:"seed,omitempty"`
 	ExplainQuery  DatabaseExplainQuery   `yaml:"explain_query,omitempty"`
 	Grading       *DatabaseGrading       `yaml:"grading,omitempty"`
+	// Warnings always ignored: a code ignores it on every relation, a full code one warning. Checked by helper/warning.
+	IgnoreWarnings []string `yaml:"ignore_warnings,omitempty"`
 }
 
 type DatabaseSource struct {
