@@ -73,24 +73,31 @@ func (e *SizeEngine) CollectPostMigrationMetrics() error {
 func (e *SizeEngine) StoreMetricsToOutput(m *output.OutputDatabaseMetrics) error {
 	walDelta := e.finalWAL - e.initialWAL
 
-	var diffFromProd float64
-	if e.initialSize > 0 && e.initialSize < e.prodMetrics.DatabaseSize {
-		diffFromProd = float64(e.prodMetrics.DatabaseSize) / float64(e.initialSize)
-	} else {
-		diffFromProd = 1
-	}
-
-	estimatedProdWALDelta := int64(float64(walDelta) * diffFromProd)
-
 	m.Storage = output.OutputDatabaseStorageMetrics{
 		InitialSize: e.initialSize,
 		FinalSize:   e.finalSize,
 		WALDelta:    walDelta,
 	}
 
-	e.warningStore.AddWarning(warning.NewWALSizeWarning(estimatedProdWALDelta, e.prodMetrics.DatabaseSize))
+	// Without a production estimate, grade the WAL warning on the preview's WAL
+	gradedWAL := walDelta
+	if scale, ok := e.prodScale(); ok {
+		gradedWAL = int64(float64(walDelta) * scale)
+		m.Storage.EstimatedProdSizeDelta = new(int64(float64(e.finalSize-e.initialSize) * scale))
+		m.Storage.EstimatedProdWALDelta = new(gradedWAL)
+	}
+
+	e.warningStore.AddWarning(warning.NewWALSizeWarning(gradedWAL, e.prodMetrics.DatabaseSize))
 
 	return nil
+}
+
+// prodScale is production's size over the preview's initial size, never below 1; false when either size is unknown.
+func (e *SizeEngine) prodScale() (float64, bool) {
+	if e.initialSize <= 0 || e.prodMetrics.DatabaseSize <= 0 {
+		return 0, false
+	}
+	return max(1, float64(e.prodMetrics.DatabaseSize)/float64(e.initialSize)), true
 }
 
 func (e *SizeEngine) getDatabaseStorageInBytes() (int64, error) {

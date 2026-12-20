@@ -15,7 +15,7 @@ Measures the effect of a migration. It brackets the migration with a "before" an
   - **Classifier**: which locks the statements take, and how much that matters on production. Snapshots the preview before the migration, plus production.
   - **ExplainQuery**: does the migration change the plan of important queries, or break them? Queries come from user files and the top-N of production `pg_stat_statements`. A probe marker keeps Aperçu's own queries out. Each query gets a change status: `regression`, `improvement` or `same` from the plans, and `bricked`, `new` or `error` from which EXPLAIN failed. A bricked query raises `EXPL_QUERY_BRICKED`.
   - **SchemaDiff**: the before/after schema, for the report.
-  - **Size**: the WAL generated on the preview, scaled up by the production/preview size ratio.
+  - **Size**: the database size increase and WAL generated on the preview, each with a production estimate scaled by production size over the preview's initial size (never below 1, none without both sizes). The scaled WAL grades `HIGH_WAL_VOLUME`.
   - **Rewrite**: which tables got a new `relfilenode`, meaning they were physically rewritten.
 - Without production, the classifier still runs and grades findings on the configured pins and defaults.
 

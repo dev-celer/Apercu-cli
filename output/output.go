@@ -84,6 +84,9 @@ type OutputDatabaseStorageMetrics struct {
 	InitialSize int64 `yaml:"initial_size" json:"initial_size"`
 	FinalSize   int64 `yaml:"final_size" json:"final_size"`
 	WALDelta    int64 `yaml:"wal_delta" json:"wal_delta"`
+	// Production estimates: the preview deltas scaled by production/preview size, absent without one
+	EstimatedProdSizeDelta *int64 `yaml:"estimated_prod_size_delta,omitempty" json:"estimated_prod_size_delta,omitempty"`
+	EstimatedProdWALDelta  *int64 `yaml:"estimated_prod_wal_delta,omitempty" json:"estimated_prod_wal_delta,omitempty"`
 }
 
 type OutputDatabaseExplainQuery struct {
