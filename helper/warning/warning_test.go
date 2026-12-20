@@ -29,6 +29,15 @@ func assertEquivalent(t *testing.T, want, got Warning) {
 	assert.Equal(t, want.GetTextLong(), got.GetTextLong(), "long text mismatch")
 	assert.Equal(t, want.GetLevel(), got.GetLevel(), "level mismatch")
 	assert.Equal(t, want.GetIsIdempotent(), got.GetIsIdempotent(), "idempotency mismatch")
+	assert.Equal(t, want.GetQuery(), got.GetQuery(), "query mismatch")
+	if wantLinked, ok := want.(ExplainLinked); ok {
+		gotLinked, ok := got.(ExplainLinked)
+		require.True(t, ok, "explain link lost")
+		wantSource, wantQuery := wantLinked.GetExplainQuery()
+		gotSource, gotQuery := gotLinked.GetExplainQuery()
+		assert.Equal(t, wantSource, gotSource, "explain source mismatch")
+		assert.Equal(t, wantQuery, gotQuery, "explained query mismatch")
+	}
 }
 
 func TestConverterRoundTrip(t *testing.T) {
@@ -52,8 +61,9 @@ func TestConverterRoundTrip(t *testing.T) {
 		{"explain_read_error", NewExplainQueryFileWarning(CodeExplainQueryFailedToReadFile, "queries/c.sql")},
 		{"explain_stat_statements_missing", NewExplainQueryProdFetchWarning(CodeExplainQueryStatStatementsMissing, "")},
 		{"explain_prod_fetch_failed", NewExplainQueryProdFetchWarning(CodeExplainQueryProdFetchFailed, "")},
-		{"plan_ordering_regression", NewExplainPlanOrderingRegressionWarning(WarningLevelMedium, "public.users")},
-		{"plan_scan_regression", NewExplainPlanScanRegressionWarning(WarningLevelHigh, "public.users", "Index Scan", "Seq Scan")},
+		{"plan_ordering_regression", NewExplainPlanOrderingRegressionWarning(WarningLevelMedium, "public.users", "queries/a.sql", "SELECT 1")},
+		{"plan_scan_regression", NewExplainPlanScanRegressionWarning(WarningLevelHigh, "public.users", "Index Scan", "Seq Scan", "queries/a.sql", "SELECT 1")},
+		{"query_bricked", NewExplainQueryBrickedWarning("queries/a.sql", "SELECT email FROM users", `column "email" does not exist`)},
 		{"missing_env_var", &MissingEnvVarsWarning{variable: "DATABASE_URL"}},
 		{"wal_size", NewWALSizeWarning(2*1024*1024*1024, 1024*1024*1024)},
 		{"migration_table_not_found", &MigrationTableNotFound{}},
@@ -482,4 +492,51 @@ func mustState(t *testing.T, w Warning) json.RawMessage {
 	v, err := w.GetStateValues()
 	require.NoError(t, err)
 	return v
+}
+
+func TestExplainRegressionWarnings_PayloadWithoutLink(t *testing.T) {
+	t.Parallel()
+
+	// Payloads stored before regressions were linked to their query
+	cases := []struct {
+		fullCode string
+		payload  string
+	}{
+		{"EXPL_QUERY_PLAN_SCAN_REGR.public.users", `{"level":3,"key":"public.users","before":"Index Scan","after":"Seq Scan"}`},
+		{"EXPL_QUERY_PLAN_ORDER_REGR.users.created_at", `{"level":2,"key":"users.created_at"}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.fullCode, func(t *testing.T) {
+			t.Parallel()
+
+			got := rebuildWarning(tc.fullCode, json.RawMessage(tc.payload), nil)
+			require.NotNil(t, got)
+			assert.Equal(t, tc.fullCode, got.GetFullCode())
+			source, query := got.(ExplainLinked).GetExplainQuery()
+			assert.Empty(t, source)
+			assert.Empty(t, query)
+		})
+	}
+}
+
+func TestExplainQueryBricked_FullCode(t *testing.T) {
+	t.Parallel()
+
+	w := NewExplainQueryBrickedWarning("queries/users.sql", "SELECT email FROM users", "boom")
+	assert.Regexp(t, `^EXPL_QUERY_BRICKED\.queries_users\.sql\.[0-9a-f]{8}$`, w.GetFullCode())
+	assert.Equal(t, CodeExplainQueryBricked, codeOf(w.GetFullCode()))
+
+	sameQuery := NewExplainQueryBrickedWarning("queries/users.sql", "SELECT  email\n\tFROM users ", "other error")
+	assert.Equal(t, w.GetFullCode(), sameQuery.GetFullCode(), "whitespace and error text must not change the code")
+
+	otherQuery := NewExplainQueryBrickedWarning("queries/users.sql", "SELECT name FROM users", "boom")
+	assert.NotEqual(t, w.GetFullCode(), otherQuery.GetFullCode(), "two queries of one file get two codes")
+
+	otherSource := NewExplainQueryBrickedWarning("pg_stat_statements", "SELECT email FROM users", "boom")
+	assert.NotEqual(t, w.GetFullCode(), otherSource.GetFullCode())
+
+	assert.Equal(t, WarningLevelMedium, w.GetLevel())
+	assert.True(t, w.GetIsIdempotent())
+	assert.Equal(t, "Query fails after the migration: boom", w.GetText())
 }

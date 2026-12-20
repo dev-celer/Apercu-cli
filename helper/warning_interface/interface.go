@@ -16,6 +16,12 @@ type Warning interface {
 	GetQuery() *databasehelper.QueryWithAffectedTables
 }
 
+// ExplainLinked is implemented by warnings raised by an explained query, which GetQuery leaves to migration statements;
+// the source is the query file path or pg_stat_statements.
+type ExplainLinked interface {
+	GetExplainQuery() (source, query string)
+}
+
 type Code string
 
 type Level uint8

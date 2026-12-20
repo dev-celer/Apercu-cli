@@ -3,10 +3,13 @@ package warning
 import (
 	databasehelper "apercu-cli/helper"
 	"apercu-cli/helper/metrics"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 )
 
 const (
@@ -17,6 +20,7 @@ const (
 	CodeExplainQueryProdFetchFailed        Code = "EXPL_QUERY_PROD_FETCH_FAILED"
 	CodeExplainQueryPlanScanRegression     Code = "EXPL_QUERY_PLAN_SCAN_REGR"
 	CodeExplainQueryPlanOrderingRegression Code = "EXPL_QUERY_PLAN_ORDER_REGR"
+	CodeExplainQueryBricked                Code = "EXPL_QUERY_BRICKED"
 )
 
 type ExplainQueryFile struct {
@@ -185,15 +189,32 @@ func init() {
 	}
 }
 
+// explainQueryLink is the explained query a plan warning comes from, empty in payloads stored before the link existed.
+type explainQueryLink struct {
+	Source string `json:"source,omitempty"`
+	Query  string `json:"query,omitempty"`
+}
+
+func (l explainQueryLink) GetExplainQuery() (source, query string) {
+	return l.Source, l.Query
+}
+
+// GetQuery is nil: it is the migration statement behind a warning, and plan warnings come from explained queries.
+func (l explainQueryLink) GetQuery() *databasehelper.QueryWithAffectedTables {
+	return nil
+}
+
 type ExplainPlanOrderingRegression struct {
+	explainQueryLink
 	level Level
 	key   string
 }
 
-func NewExplainPlanOrderingRegressionWarning(level Level, key string) *ExplainPlanOrderingRegression {
+func NewExplainPlanOrderingRegressionWarning(level Level, key, source, query string) *ExplainPlanOrderingRegression {
 	return &ExplainPlanOrderingRegression{
-		level: level,
-		key:   key,
+		explainQueryLink: explainQueryLink{Source: source, Query: query},
+		level:            level,
+		key:              key,
 	}
 }
 
@@ -222,20 +243,18 @@ func (w *ExplainPlanOrderingRegression) GetIsIdempotent() bool {
 }
 
 type ExplainPlanOrderingRegressionState struct {
+	explainQueryLink
 	Level Level  `json:"level"`
 	Key   string `json:"key"`
 }
 
 func (w *ExplainPlanOrderingRegression) GetStateValues() (json.RawMessage, error) {
 	v := ExplainPlanOrderingRegressionState{
-		Level: w.level,
-		Key:   w.key,
+		explainQueryLink: w.explainQueryLink,
+		Level:            w.level,
+		Key:              w.key,
 	}
 	return json.Marshal(v)
-}
-
-func (w *ExplainPlanOrderingRegression) GetQuery() *databasehelper.QueryWithAffectedTables {
-	return nil
 }
 
 func init() {
@@ -247,23 +266,25 @@ func init() {
 			return nil
 		}
 
-		return NewExplainPlanOrderingRegressionWarning(v.Level, v.Key)
+		return NewExplainPlanOrderingRegressionWarning(v.Level, v.Key, v.Source, v.Query)
 	}
 }
 
 type ExplainPlanScanRegression struct {
+	explainQueryLink
 	level  Level
 	key    string
 	before string
 	after  string
 }
 
-func NewExplainPlanScanRegressionWarning(level Level, rel, before, after string) *ExplainPlanScanRegression {
+func NewExplainPlanScanRegressionWarning(level Level, rel, before, after, source, query string) *ExplainPlanScanRegression {
 	return &ExplainPlanScanRegression{
-		level:  level,
-		key:    rel,
-		before: before,
-		after:  after,
+		explainQueryLink: explainQueryLink{Source: source, Query: query},
+		level:            level,
+		key:              rel,
+		before:           before,
+		after:            after,
 	}
 }
 
@@ -292,6 +313,7 @@ func (w *ExplainPlanScanRegression) GetIsIdempotent() bool {
 }
 
 type ExplainPlanScanRegressionState struct {
+	explainQueryLink
 	Level  Level  `json:"level"`
 	Key    string `json:"key"`
 	Before string `json:"before"`
@@ -300,16 +322,13 @@ type ExplainPlanScanRegressionState struct {
 
 func (w *ExplainPlanScanRegression) GetStateValues() (json.RawMessage, error) {
 	v := ExplainPlanScanRegressionState{
-		Level:  w.level,
-		Before: w.before,
-		After:  w.after,
-		Key:    w.key,
+		explainQueryLink: w.explainQueryLink,
+		Level:            w.level,
+		Before:           w.before,
+		After:            w.after,
+		Key:              w.key,
 	}
 	return json.Marshal(v)
-}
-
-func (w *ExplainPlanScanRegression) GetQuery() *databasehelper.QueryWithAffectedTables {
-	return nil
 }
 
 func init() {
@@ -321,6 +340,76 @@ func init() {
 			return nil
 		}
 
-		return NewExplainPlanScanRegressionWarning(v.Level, v.Key, v.Before, v.After)
+		return NewExplainPlanScanRegressionWarning(v.Level, v.Key, v.Before, v.After, v.Source, v.Query)
 	}
+}
+
+// ExplainQueryBricked is a query whose EXPLAIN succeeds before the migration and fails after it.
+type ExplainQueryBricked struct {
+	explainQueryLink
+	serverError string
+	queryHash   string
+}
+
+func NewExplainQueryBrickedWarning(source, query, serverError string) *ExplainQueryBricked {
+	return &ExplainQueryBricked{
+		explainQueryLink: explainQueryLink{Source: source, Query: query},
+		serverError:      serverError,
+		queryHash:        queryHash(query),
+	}
+}
+
+func (w *ExplainQueryBricked) GetText() string {
+	return fmt.Sprintf("Query fails after the migration: %s", w.serverError)
+}
+
+func (w *ExplainQueryBricked) GetTextLong() string {
+	return fmt.Sprintf("Query from %s fails after the migration: %s", w.Source, w.serverError)
+}
+
+func (w *ExplainQueryBricked) GetLevel() Level {
+	return WarningLevelMedium
+}
+
+func (w *ExplainQueryBricked) GetCode() Code {
+	return CodeExplainQueryBricked
+}
+
+// GetFullCode keys the warning by source and query text, so two queries of one file get two codes and an ignore holds
+// while the query is unchanged.
+func (w *ExplainQueryBricked) GetFullCode() string {
+	return fmt.Sprintf("%s.%s.%s", w.GetCode(), FormatKey(w.Source), w.queryHash)
+}
+
+func (w *ExplainQueryBricked) GetIsIdempotent() bool {
+	return true
+}
+
+type ExplainQueryBrickedState struct {
+	explainQueryLink
+	Error string `json:"error"`
+}
+
+func (w *ExplainQueryBricked) GetStateValues() (json.RawMessage, error) {
+	return json.Marshal(ExplainQueryBrickedState{
+		explainQueryLink: w.explainQueryLink,
+		Error:            w.serverError,
+	})
+}
+
+func init() {
+	warningConverter[CodeExplainQueryBricked] = func(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+		v := ExplainQueryBrickedState{}
+		if err := json.Unmarshal(state, &v); err != nil {
+			slog.Debug("Failed to unmarshal state", "error", err)
+			return nil
+		}
+		return NewExplainQueryBrickedWarning(v.Source, v.Query, v.Error)
+	}
+}
+
+// queryHash is the first 8 hex characters of the SHA-256 of the query with its whitespace collapsed.
+func queryHash(query string) string {
+	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(query), " ")))
+	return hex.EncodeToString(sum[:4])
 }

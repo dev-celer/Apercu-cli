@@ -13,7 +13,7 @@ Measures the effect of a migration. It brackets the migration with a "before" an
 - Every engine follows the same lifecycle: `CollectPre` → (migration runs) → `SendPgProxyLogs` → `CollectPost` → `StoreMetricsToOutput`. A new engine is added in `initializeEngines`.
 - Engines, each answering one question:
   - **Classifier**: which locks the statements take, and how much that matters on production. Snapshots the preview before the migration, plus production.
-  - **ExplainQuery**: do important queries get a worse plan after the migration? Queries come from user files and the top-N of production `pg_stat_statements`. A probe marker keeps Aperçu's own queries out.
+  - **ExplainQuery**: does the migration change the plan of important queries, or break them? Queries come from user files and the top-N of production `pg_stat_statements`. A probe marker keeps Aperçu's own queries out. Each query gets a change status: `regression`, `improvement` or `same` from the plans, and `bricked`, `new` or `error` from which EXPLAIN failed. A bricked query raises `EXPL_QUERY_BRICKED`.
   - **SchemaDiff**: the before/after schema, for the report.
   - **Size**: the WAL generated on the preview, scaled up by the production/preview size ratio.
   - **Rewrite**: which tables got a new `relfilenode`, meaning they were physically rewritten.
@@ -22,6 +22,9 @@ Measures the effect of a migration. It brackets the migration with a "before" an
 ## Decisions and traps
 - Engines report in different ways. Classifier, rewrite, WAL and plan regressions add warnings to the shared store. Schema diff only fills the output.
 - Plan-regression severity still uses its own row-count thresholds (`plan_regression.go`). It is meant to move to the `grading` thresholds and config.
+- An improvement is the regression test run with pre and post swapped, so the two are symmetric: Seq → Bitmap is `same`, since Bitmap → Seq is no regression.
+- `EXPL_QUERY_BRICKED` is keyed by source and a hash of the whitespace-collapsed query, so an edit beyond whitespace gives a new code and loses its ignore.
+- Plan warnings carry the query that raised them through `ExplainLinked`, not `GetQuery`, which stays the migration statement. Regression warnings are keyed by relation or sort key, so one raised by several queries keeps the first at its highest level, files in path order then `pg_stat_statements`.
 
 ## Where to start reading
 - `handler.go`

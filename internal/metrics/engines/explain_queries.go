@@ -6,17 +6,23 @@ import (
 	"apercu-cli/helper/warning"
 	"apercu-cli/output"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 const (
 	prodFetchMinCalls = 10
 	prodFetchLimit    = 50
+	// Source of the queries fetched from production
+	pgStatStatementsSource = "pg_stat_statements"
 )
 
 // fetchProdQueriesSQL pulls top-N most expensive normalized queries from
@@ -219,17 +225,9 @@ func (e *ExplainQueryEngine) CollectPreMigrationMetrics() error {
 	for file, queries := range e.queries {
 		o := make([]output.OutputDatabaseExplainQuery, 0)
 		for _, query := range queries {
-			queryRun, err := e.explainQuery(query)
-			var preMigrationRun output.OutputDatabaseMigrationExplainQueryRun
-			if err != nil {
-				preMigrationRun.Error = err.Error()
-			} else {
-				preMigrationRun.ExplainedQuery = queryRun
-			}
-
 			o = append(o, output.OutputDatabaseExplainQuery{
 				Query:           query,
-				PreMigrationRun: &preMigrationRun,
+				PreMigrationRun: e.explainRun(query),
 			})
 		}
 		e.output[file] = o
@@ -238,21 +236,13 @@ func (e *ExplainQueryEngine) CollectPreMigrationMetrics() error {
 	// Collect metrics for fetched queries
 	o := make([]output.OutputDatabaseExplainQuery, 0)
 	for _, query := range e.fetchedQueries {
-		queryRun, err := e.explainQuery(query)
-		var preMigrationRun output.OutputDatabaseMigrationExplainQueryRun
-		if err != nil {
-			preMigrationRun.Error = err.Error()
-		} else {
-			preMigrationRun.ExplainedQuery = queryRun
-		}
-
 		o = append(o, output.OutputDatabaseExplainQuery{
 			Query:           query,
-			PreMigrationRun: &preMigrationRun,
+			PreMigrationRun: e.explainRun(query),
 		})
 	}
 	if len(o) > 0 {
-		e.output["pg_stat_statements"] = o
+		e.output[pgStatStatementsSource] = o
 	}
 	return nil
 }
@@ -266,13 +256,14 @@ func (e *ExplainQueryEngine) CollectPostMigrationMetrics() error {
 	}
 	slog.Debug("Collecting post-migration explain queries results", "queries", c, "files", len(e.queries))
 
-	// Collect metrics for user provided queries
-	for file, queries := range e.queries {
-		for _, query := range queries {
-			x, ok := e.output[file]
-			if !ok {
-				continue
-			}
+	// Collect metrics for user provided queries, files in path order so a warning raised by several queries keeps the
+	// same one from run to run
+	for _, file := range slices.Sorted(maps.Keys(e.queries)) {
+		x, ok := e.output[file]
+		if !ok {
+			continue
+		}
+		for _, query := range e.queries[file] {
 			idx := slices.IndexFunc(x, func(s output.OutputDatabaseExplainQuery) bool {
 				return s.Query == query
 			})
@@ -280,21 +271,13 @@ func (e *ExplainQueryEngine) CollectPostMigrationMetrics() error {
 				continue
 			}
 
-			queryRun, err := e.explainQuery(query)
-			var postMigrationRun output.OutputDatabaseMigrationExplainQueryRun
-			if err != nil {
-				postMigrationRun.Error = err.Error()
-			} else {
-				postMigrationRun.ExplainedQuery = queryRun
-			}
-			e.output[file][idx].PostMigrationRun = &postMigrationRun
-
-			e.analyzeAndAttach(&e.output[file][idx])
+			x[idx].PostMigrationRun = e.explainRun(query)
+			e.analyzeAndAttach(file, &x[idx])
 		}
 	}
 
 	// Collect metrics for fetched queries
-	pgStats, ok := e.output["pg_stat_statements"]
+	pgStats, ok := e.output[pgStatStatementsSource]
 	if !ok {
 		return nil
 	}
@@ -306,37 +289,24 @@ func (e *ExplainQueryEngine) CollectPostMigrationMetrics() error {
 			continue
 		}
 
-		queryRun, err := e.explainQuery(query)
-		var postMigrationRun output.OutputDatabaseMigrationExplainQueryRun
-		if err != nil {
-			postMigrationRun.Error = err.Error()
-		} else {
-			postMigrationRun.ExplainedQuery = queryRun
-		}
-		e.output["pg_stat_statements"][idx].PostMigrationRun = &postMigrationRun
-
-		e.analyzeAndAttach(&e.output["pg_stat_statements"][idx])
+		pgStats[idx].PostMigrationRun = e.explainRun(query)
+		e.analyzeAndAttach(pgStatStatementsSource, &pgStats[idx])
 	}
 	return nil
 }
 
-// analyzeAndAttach runs the plan-regression analyzer on the pre/post explain
-// results for output entry idx and attaches any findings as warnings.
-func (e *ExplainQueryEngine) analyzeAndAttach(out *output.OutputDatabaseExplainQuery) {
-	if out.PreMigrationRun == nil || out.PostMigrationRun == nil {
-		return
-	}
-	if out.PreMigrationRun.Error != "" || out.PostMigrationRun.Error != "" {
-		return
-	}
-	if out.PreMigrationRun.ExplainedQuery == nil || out.PostMigrationRun.ExplainedQuery == nil {
-		return
-	}
+// analyzeAndAttach sets how the migration changed an explained query from source, and adds the warnings of a regression
+// or a bricked query, linked to that query.
+func (e *ExplainQueryEngine) analyzeAndAttach(source string, out *output.OutputDatabaseExplainQuery) {
+	change, regressions := planChange(out.PreMigrationRun, out.PostMigrationRun, e.prodStats)
+	out.Change = change
+	out.Regression = change == output.ExplainChangeRegression || change == output.ExplainChangeBricked
 
-	regressions := analyzePlanRegression(out.PreMigrationRun.ExplainedQuery, out.PostMigrationRun.ExplainedQuery, e.prodStats)
 	for _, r := range regressions {
-		w := r.toWarning()
-		e.warningStore.AddWarning(w)
+		e.warningStore.AddWarning(r.toWarning(source, out.Query))
+	}
+	if change == output.ExplainChangeBricked {
+		e.warningStore.AddWarning(warning.NewExplainQueryBrickedWarning(source, out.Query, out.PostMigrationRun.Error))
 	}
 }
 
@@ -359,6 +329,23 @@ func (e *ExplainQueryEngine) StoreMetricsToOutput(metrics *output.OutputDatabase
 type QueryRunResult struct {
 	MedianFullResult *metricshelper.ExplainResult
 	ExecutionTimes   []float64
+}
+
+// explainRun explains the query on the preview, keeping the plan or the failure.
+func (e *ExplainQueryEngine) explainRun(query string) *output.OutputDatabaseMigrationExplainQueryRun {
+	res, err := e.explainQuery(query)
+	if err != nil {
+		return &output.OutputDatabaseMigrationExplainQueryRun{Error: explainError(err)}
+	}
+	return &output.OutputDatabaseMigrationExplainQueryRun{ExplainedQuery: res}
+}
+
+// explainError is the server's message for an EXPLAIN the server refused, the error's text otherwise.
+func explainError(err error) string {
+	if pqErr, ok := errors.AsType[*pq.Error](err); ok {
+		return pqErr.Message
+	}
+	return err.Error()
 }
 
 func (e *ExplainQueryEngine) explainQuery(query string) (*metricshelper.ExplainResult, error) {

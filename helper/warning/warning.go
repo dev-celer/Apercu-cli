@@ -18,6 +18,8 @@ import (
 
 type Warning = warning_interface.Warning
 
+type ExplainLinked = warning_interface.ExplainLinked
+
 type Code = warning_interface.Code
 
 type Level = warning_interface.Level

@@ -4,6 +4,7 @@ import (
 	"apercu-cli/helper"
 	metricshelper "apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning"
+	"apercu-cli/output"
 	"strings"
 )
 
@@ -167,6 +168,29 @@ func analyzePlanRegression(pre, post *metricshelper.ExplainResult, prodStats met
 	return regressions
 }
 
+// planChange classifies how the migration changed a query from its two EXPLAIN runs, with the regressions behind a
+// regression change.
+func planChange(pre, post *output.OutputDatabaseMigrationExplainQueryRun, prodStats metricshelper.DatabaseMetrics) (output.ExplainChange, []PlanRegression) {
+	preFailed, postFailed := pre.ExplainedQuery == nil, post.ExplainedQuery == nil
+	switch {
+	case preFailed && postFailed:
+		return output.ExplainChangeError, nil
+	case postFailed:
+		return output.ExplainChangeBricked, nil
+	case preFailed:
+		return output.ExplainChangeNew, nil
+	}
+
+	if regressions := analyzePlanRegression(pre.ExplainedQuery, post.ExplainedQuery, prodStats); len(regressions) > 0 {
+		return output.ExplainChangeRegression, regressions
+	}
+	// An improvement is a regression seen backwards
+	if len(analyzePlanRegression(post.ExplainedQuery, pre.ExplainedQuery, prodStats)) > 0 {
+		return output.ExplainChangeImprovement, nil
+	}
+	return output.ExplainChangeSame, nil
+}
+
 // PlanRegression is a single finding from comparing two query plans.
 type PlanRegression struct {
 	Kind     PlanRegressionsKind
@@ -183,12 +207,13 @@ const (
 	PlanOrderingRegressions PlanRegressionsKind = "lost_ordering"
 )
 
-func (r PlanRegression) toWarning() warning.Warning {
+// toWarning turns the regression into a warning linked to the explained query from source.
+func (r PlanRegression) toWarning(source, query string) warning.Warning {
 	switch r.Kind {
 	case PlanScanRegressions:
-		return warning.NewExplainPlanScanRegressionWarning(r.Severity, r.Relation, r.Before, r.After)
+		return warning.NewExplainPlanScanRegressionWarning(r.Severity, r.Relation, r.Before, r.After, source, query)
 	case PlanOrderingRegressions:
-		return warning.NewExplainPlanOrderingRegressionWarning(r.Severity, r.After)
+		return warning.NewExplainPlanOrderingRegressionWarning(r.Severity, r.After, source, query)
 	}
 	return nil
 }

@@ -90,8 +90,25 @@ type OutputDatabaseExplainQuery struct {
 	Query            string                                  `yaml:"query" json:"query"`
 	PreMigrationRun  *OutputDatabaseMigrationExplainQueryRun `yaml:"pre_migration_run,omitempty" json:"pre_migration_run,omitempty"`
 	PostMigrationRun *OutputDatabaseMigrationExplainQueryRun `yaml:"post_migration_run,omitempty" json:"post_migration_run,omitempty"`
-	Regression       bool                                    `yaml:"regression" json:"regression"`
+	// Absent when the post-migration EXPLAIN didn't run
+	Change     ExplainChange `yaml:"change,omitempty" json:"change,omitempty"`
+	Regression bool          `yaml:"regression" json:"regression"`
 }
+
+// ExplainChange is how the migration changed an explained query.
+type ExplainChange string
+
+const (
+	ExplainChangeImprovement ExplainChange = "improvement"
+	ExplainChangeSame        ExplainChange = "same"
+	ExplainChangeRegression  ExplainChange = "regression"
+	// Pre-migration EXPLAIN succeeds, post-migration fails
+	ExplainChangeBricked ExplainChange = "bricked"
+	// Pre-migration EXPLAIN fails, post-migration succeeds
+	ExplainChangeNew ExplainChange = "new"
+	// Both EXPLAINs fail
+	ExplainChangeError ExplainChange = "error"
+)
 
 type OutputDatabaseMigrationExplainQueryRun struct {
 	ExplainedQuery *metricshelper.ExplainResult `yaml:"explained_query,omitempty" json:"explained_query,omitempty"`
