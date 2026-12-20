@@ -3,7 +3,7 @@
 Folder: `config`
 
 ## Purpose
-Two documents: `apercu.yaml`, the user's declarative intent, and the state file, the memory carried from one CI run to the next (seeds already applied, last run's warnings, ignored warnings).
+Two documents: `apercu.yaml`, the user's declarative intent, and the state file, the memory carried from one CI run to the next (seeds already applied, last run's warnings, ignored warnings and the payloads of ignored carried-over warnings).
 
 ## Boundaries
 - Parses, substitutes variables, and validates the grading thresholds. It does not check the rest of the config: a missing piece is found later, by the module that needs it.

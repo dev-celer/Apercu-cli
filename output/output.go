@@ -17,7 +17,11 @@ type PreviewOutput struct {
 	Decision  OutputDecision           `yaml:"decision" json:"decision"`
 	Migration *OutputDatabaseMigration `yaml:"migration" json:"migration"`
 	Seeding   *OutputDatabaseSeeding   `yaml:"seeding" json:"seeding"`
-	Warnings  *warning.WarningStore    `yaml:"warnings,omitempty" json:"warnings,omitempty"`
+	// Reported warnings: new and still open
+	Warnings        *warning.WarningStore            `yaml:"warnings,omitempty" json:"warnings,omitempty"`
+	WarningStatus   map[string]warning.WarningStatus `yaml:"warning_status,omitempty" json:"warning_status,omitempty"`
+	FixedWarnings   warning.Warnings                 `yaml:"fixed_warnings,omitempty" json:"fixed_warnings,omitempty"`
+	IgnoredWarnings warning.IgnoredWarnings          `yaml:"ignored_warnings,omitempty" json:"ignored_warnings,omitempty"`
 }
 
 func NewPreviewOutput() *PreviewOutput {
@@ -25,6 +29,13 @@ func NewPreviewOutput() *PreviewOutput {
 		Decision: OutputDecisionReview,
 		Warnings: warning.NewWarningStore(),
 	}
+}
+
+// SetWarningBuckets stores the reconciliation's buckets next to the reported warnings.
+func (o *PreviewOutput) SetWarningBuckets(b warning.Buckets) {
+	o.WarningStatus = b.Status()
+	o.FixedWarnings = b.Fixed
+	o.IgnoredWarnings = b.Ignored
 }
 
 type OutputDecision string

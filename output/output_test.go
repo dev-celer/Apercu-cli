@@ -111,3 +111,57 @@ func TestRenderMarkdown_SkipsEmptyLogs(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, md, "<details>")
 }
+
+func TestSetWarningBuckets_JSON(t *testing.T) {
+	t.Parallel()
+
+	newWarning := warning.NewStateFileWarning("new.json")
+	openWarning := warning.NewStateFileWarning("open.json")
+	fixedWarning := warning.NewStateFileWarning("fixed.json")
+	ignoredWarning := warning.NewStateFileWarning("ignored.json")
+
+	o := NewPreviewOutput()
+	o.Warnings.AddWarnings([]warning.Warning{newWarning, openWarning})
+	o.SetWarningBuckets(warning.Buckets{
+		New:     warning.Warnings{newWarning},
+		Open:    warning.Warnings{openWarning},
+		Fixed:   warning.Warnings{fixedWarning},
+		Ignored: warning.IgnoredWarnings{{Warning: ignoredWarning, Source: warning.IgnoredOnPR}},
+	})
+
+	data, err := json.Marshal(o)
+	require.NoError(t, err)
+
+	var got struct {
+		Warnings        map[string]json.RawMessage `json:"warnings"`
+		WarningStatus   map[string]string          `json:"warning_status"`
+		FixedWarnings   map[string]json.RawMessage `json:"fixed_warnings"`
+		IgnoredWarnings map[string]struct {
+			Source  string          `json:"source"`
+			Payload json.RawMessage `json:"payload"`
+		} `json:"ignored_warnings"`
+	}
+	require.NoError(t, json.Unmarshal(data, &got))
+
+	assert.Len(t, got.Warnings, 2)
+	assert.Equal(t, map[string]string{
+		newWarning.GetFullCode():  "new",
+		openWarning.GetFullCode(): "open",
+	}, got.WarningStatus)
+	assert.JSONEq(t, `{"path":"fixed.json"}`, string(got.FixedWarnings[fixedWarning.GetFullCode()]))
+	require.Contains(t, got.IgnoredWarnings, ignoredWarning.GetFullCode())
+	assert.Equal(t, "pr", got.IgnoredWarnings[ignoredWarning.GetFullCode()].Source)
+	assert.JSONEq(t, `{"path":"ignored.json"}`, string(got.IgnoredWarnings[ignoredWarning.GetFullCode()].Payload))
+}
+
+func TestSetWarningBuckets_EmptyOmitted(t *testing.T) {
+	t.Parallel()
+
+	o := NewPreviewOutput()
+	o.SetWarningBuckets(warning.Buckets{})
+	data, err := json.Marshal(o)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "warning_status")
+	assert.NotContains(t, string(data), "fixed_warnings")
+	assert.NotContains(t, string(data), "ignored_warnings")
+}

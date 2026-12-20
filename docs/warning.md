@@ -13,14 +13,20 @@ The channel for events the user should look at, from a missing env var to a lock
 - **Full code** = `CODE.key` (for example `V-01.public.users`) is a warning's identity across runs. It is what `last_warnings` and `ignored_warnings` are keyed by, so a classifier finding becomes one warning per relation it targets. That lets each relation be ignored separately.
 - A warning must be rebuildable from its state payload. Each code registers a converter, through `init` or `RegisterFindingCodes`, and an unregistered code is dropped silently when the state is read back.
 - **Idempotent** means the warning comes back on every run for as long as its cause is there.
-  - Config, seeding and explain warnings are idempotent. Missing from this run means solved.
+  - Config, seeding and explain warnings are idempotent. Missing from this run means fixed.
   - Findings, rewrite and WAL warnings are not. They come from migrations that run once on the preview branch, so they are carried over across later runs until the preview is reset (`reset` starts from an empty state).
-- `ignored_warnings` is written by GitHub Action. The CLI only reads it. An ignored warning is neither reported, carried over, nor written back to `last_warnings`, whatever its idempotency. One that was in `last_warnings` counts as solved.
+- The store holds one warning per full code: a second one with the same full code replaces the first only if its level is higher.
+- Reconciliation sorts warnings into four buckets, which the report shows:
+  - **New**: not reported last run.
+  - **Still open**: reported last run too, or carried over.
+  - **Fixed**: reported last run, idempotent, not reproduced.
+  - **Ignored**: every entry of `ignored_warnings`.
+- `ignored_warnings` is written by the GitHub Action. The CLI only reads it. An ignored warning is neither reported nor written to `last_warnings`, whatever its idempotency. It shows as ignored, not fixed.
+- A non-idempotent warning is never reproduced, so un-ignoring it alone would lose it. While ignored, its payload is parked in `ignored_last_warnings` (CLI-owned). Once it leaves `ignored_warnings`, it moves back to `last_warnings` and shows as still open. An idempotent warning is not parked: the next run reproduces it as new.
 - `warning_interface` exists only so `pgcontract` can reference `Warning` without importing this package.
 
 ## Decisions and traps
 - The analysis core imports this package to register its codes (`validate`, `rules/engine`), so the dependency points from the core to the reporting layer.
-- The `solved` and `added` counts returned by reconciliation are thrown away by `preview`.
 
 ## Where to start reading
 - `warning.go` (`ReconcileWarningsWithState`)

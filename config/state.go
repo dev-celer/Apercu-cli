@@ -16,13 +16,16 @@ type DatabaseState struct {
 	AppliedSeeds    []SeedState                `json:"applied_seeds"`
 	LastWarnings    map[string]json.RawMessage `json:"last_warnings"`
 	IgnoredWarnings map[string]json.RawMessage `json:"ignored_warnings"`
+	// Payloads of ignored non-idempotent warnings, restored to LastWarnings once un-ignored. Written by the CLI only.
+	IgnoredLastWarnings map[string]json.RawMessage `json:"ignored_last_warnings"`
 }
 
 func NewDatabaseState() DatabaseState {
 	return DatabaseState{
-		AppliedSeeds:    make([]SeedState, 0),
-		LastWarnings:    make(map[string]json.RawMessage),
-		IgnoredWarnings: make(map[string]json.RawMessage),
+		AppliedSeeds:        make([]SeedState, 0),
+		LastWarnings:        make(map[string]json.RawMessage),
+		IgnoredWarnings:     make(map[string]json.RawMessage),
+		IgnoredLastWarnings: make(map[string]json.RawMessage),
 	}
 }
 
