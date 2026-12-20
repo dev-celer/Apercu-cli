@@ -83,6 +83,10 @@ func (w *TableRewriteWarning) GetQuery() *helper.QueryWithAffectedTables {
 	return nil
 }
 
+func (w *TableRewriteWarning) GetRelation() helper.FullRelationName {
+	return w.table
+}
+
 func init() {
 	warningConverter[CodeTableRewritten] = func(state json.RawMessage, prodMetrics *metricshelper.DatabaseMetrics) Warning {
 		v := TableRewriteWarningState{}

@@ -93,6 +93,8 @@ func TestNewFindingWarnings_OneWarningPerRelation(t *testing.T) {
 
 	assert.Equal(t, "R-TEST-FINDING.public.orders", got[0].GetFullCode())
 	assert.Equal(t, "R-TEST-FINDING.public.users", got[1].GetFullCode())
+	assert.Equal(t, findingOrders.Name, got[0].(RelationLinked).GetRelation())
+	assert.Equal(t, findingUsers.Name, got[1].(RelationLinked).GetRelation())
 	assert.Same(t, got[0].GetQuery(), got[1].GetQuery(), "warnings of one statement share its query")
 }
 
@@ -103,6 +105,7 @@ func TestNewFindingWarnings_NoTarget(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "R-TEST-FINDING", got[0].GetFullCode())
 	assert.Empty(t, got[0].GetQuery().AffectedTables)
+	assert.Zero(t, got[0].(RelationLinked).GetRelation())
 }
 
 func TestNewFindingWarnings_FullCodeFormatsKey(t *testing.T) {

@@ -19,6 +19,7 @@ The shared vocabulary of the migration analysis: lock modes, operation kinds, fi
 - A finding can carry a `Recommendation`, the safer way to write the statement. It travels with the finding into the state file, so a carried-over warning keeps it.
 - `GradingSource` says where a level's data points came from. Its ordinals run `PROD < DEFAULT < PIN`, so `max()` over the data points gives the finding's source.
 - `Error` is a statement the server would refuse, or syntax that doesn't exist on the production version. It can carry the relations its statement names. When production's version is unknown, `VersionRange` says on which versions the error would go away.
+- `Target.Created` marks a relation the migration created by the time the statement ran, as the validators tell it. The report skips such relations.
 - A `LockEnvelope` stretches a lock from the statement that takes it to the end of its transaction. `Covered` means the transaction already blocked everything this lock blocks.
 
 ## Decisions and traps

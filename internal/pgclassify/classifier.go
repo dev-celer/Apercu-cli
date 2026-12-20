@@ -94,12 +94,23 @@ func (c *Classifier) classify(statement ir.Statement, context session.Context, r
 	analysis.Findings = append(analysis.Findings, validate.IndexRenamedAsTable(ruled, analysis.Findings)...)
 	analysis.Findings = append(analysis.Findings, validate.PartitionCreatedInPlace(ruled, analysis.Findings)...)
 	analysis.Findings = append(analysis.Findings, validate.ExtensionScript(ruled, analysis.Findings)...)
+	markCreated(c.State(), analysis.Findings)
 
 	// Drops and renames come last: everything above reads the relations under the names the statement used.
 	if ran {
 		c.shadow.Retire(ruled.Scope)
 	}
 	return analysis, ruled.View
+}
+
+// markCreated flags the targets the migration created, read like the validators do: after the statement's creations,
+// before its drops and renames.
+func markCreated(state *pgcatalog.State, findings []pgcontract.Finding) {
+	for _, finding := range findings {
+		for i, target := range finding.Targets {
+			finding.Targets[i].Created = state.CreatedByMigration(target.Relation.Name)
+		}
+	}
 }
 
 // collapseStatementLocks keep the strongest lock for every relation a statement lock.

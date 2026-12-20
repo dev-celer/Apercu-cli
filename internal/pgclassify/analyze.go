@@ -187,7 +187,6 @@ func targetWorkload(info pgcatalog.RelationInfo, op pgcontract.OpKind, threshold
 // the default when production lacks the activity. Relations created by the migration, and locks blocking neither reads
 // nor writes, are cold.
 func targetTraffic(state *pgcatalog.State, info pgcatalog.RelationInfo, lock pgcontract.Lock, thresholds grade.Thresholds) (pgcontract.Traffic, pgcontract.GradingSource) {
-	readBlocking, writeBlocking := lock.IsReadBlocking(), lock.IsWriteBlocking()
 	pin := thresholds.Pin(pinName(info))
 	switch {
 	case pin.Traffic != nil:
@@ -199,13 +198,5 @@ func targetTraffic(state *pgcatalog.State, info pgcatalog.RelationInfo, lock pgc
 	if !ok {
 		return thresholds.Defaults.Traffic, pgcontract.GradingSourceDefault
 	}
-
-	traffic := pgcontract.TrafficCold
-	if readBlocking {
-		traffic = pgcontract.MaxTraffic(traffic, thresholds.Reads.Traffic(activity.ReadsPerSecond))
-	}
-	if writeBlocking {
-		traffic = pgcontract.MaxTraffic(traffic, thresholds.Writes.Traffic(activity.WritesPerSecond))
-	}
-	return traffic, pgcontract.GradingSourceProd
+	return thresholds.Traffic(activity.ReadsPerSecond, activity.WritesPerSecond, lock.IsReadBlocking(), lock.IsWriteBlocking()), pgcontract.GradingSourceProd
 }

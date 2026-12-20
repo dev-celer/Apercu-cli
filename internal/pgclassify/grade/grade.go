@@ -94,6 +94,19 @@ func Default() Thresholds {
 	}
 }
 
+// Traffic is how busy a relation is for the activity a lock blocks: the busiest of its read and write rates among those
+// blocked, cold when neither is.
+func (t Thresholds) Traffic(readsPerSecond, writesPerSecond float64, readBlocking, writeBlocking bool) pgcontract.Traffic {
+	traffic := pgcontract.TrafficCold
+	if readBlocking {
+		traffic = pgcontract.MaxTraffic(traffic, t.Reads.Traffic(readsPerSecond))
+	}
+	if writeBlocking {
+		traffic = pgcontract.MaxTraffic(traffic, t.Writes.Traffic(writesPerSecond))
+	}
+	return traffic
+}
+
 // Pin is the pinned data points of a relation.
 func (t Thresholds) Pin(name helper.FullRelationName) Pin {
 	return t.Relations[name]

@@ -217,6 +217,8 @@ type Target struct {
 	Lock     Lock       `json:"lock" yaml:"lock"`
 	OpKind   OpKind     `json:"op_kind" yaml:"op_kind"`
 	Role     TargetRole `json:"role" yaml:"role"`
+	// Created marks a relation the migration itself created by the time the statement ran.
+	Created bool `json:"created,omitempty" yaml:"created,omitempty"`
 }
 
 func (t Target) String() string {

@@ -71,12 +71,12 @@ func (l Lock) Short() string {
 
 // IsReadBlocking reports whether the lock conflicts with the ACCESS SHARE a read takes.
 func (l Lock) IsReadBlocking() bool {
-	return l.ConflictsWith(LockAccessShare)
+	return LockSetOf(l).IsReadBlocking()
 }
 
 // IsWriteBlocking reports whether the lock conflicts with the ROW EXCLUSIVE a write takes.
 func (l Lock) IsWriteBlocking() bool {
-	return l.ConflictsWith(LockRowExclusive)
+	return LockSetOf(l).IsWriteBlocking()
 }
 
 // BlocksTraffic reports whether the lock blocks reads or writes.
@@ -177,10 +177,22 @@ func (s LockSet) Locks() []Lock {
 // Conflicts is every mode another transaction cannot be granted while the whole set is held.
 func (s LockSet) Conflicts() LockSet {
 	var conflicts LockSet
-	for _, l := range s.Locks() {
-		conflicts |= l.Conflicts()
+	for l := LockAccessShare; l <= LockAccessExclusive; l++ {
+		if s.Has(l) {
+			conflicts |= lockConflicts[l]
+		}
 	}
 	return conflicts
+}
+
+// IsReadBlocking reports whether holding the set conflicts with the ACCESS SHARE a read takes.
+func (s LockSet) IsReadBlocking() bool {
+	return s.Conflicts().Has(LockAccessShare)
+}
+
+// IsWriteBlocking reports whether holding the set conflicts with the ROW EXCLUSIVE a write takes.
+func (s LockSet) IsWriteBlocking() bool {
+	return s.Conflicts().Has(LockRowExclusive)
 }
 
 // Covers reports whether holding the set already blocks everything taking the lock would. The lock then adds nothing

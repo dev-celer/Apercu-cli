@@ -33,6 +33,8 @@ func TestNewErrorWarnings_OnePerRelation(t *testing.T) {
 
 	assert.Equal(t, "V-TEST-ERROR.public.orders", got[0].GetFullCode())
 	assert.Equal(t, "V-TEST-ERROR.public.users", got[1].GetFullCode())
+	assert.Equal(t, findingOrders.Name, got[0].(RelationLinked).GetRelation())
+	assert.Equal(t, findingUsers.Name, got[1].(RelationLinked).GetRelation())
 	for _, w := range got {
 		assert.Equal(t, WarningLevelHigh, w.GetLevel(), "production refuses the statement")
 		assert.False(t, w.GetIsIdempotent(), "the migration runs once on the preview")

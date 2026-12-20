@@ -58,8 +58,17 @@ func (s *Severity) UnmarshalYAML(unmarshal func(any) error) error {
 // Code identifies the rule that produced a finding or an error.
 type Code string
 
+// VersionGateCode is V-02, a statement the production version refuses. Its producer clears the statement's findings, so
+// the report reads it from the contract to show the statement as not analysed.
+const VersionGateCode Code = "V-02"
+
 // Command is the statement's top-level command, e.g. "ALTER TABLE".
 type Command string
+
+// EndsTransaction reports whether the command closes the transaction it runs in.
+func (c Command) EndsTransaction() bool {
+	return c == "COMMIT" || c == "ROLLBACK" || c == "PREPARE TRANSACTION"
+}
 
 // Finding is one thing a rule observed about a statement.
 type Finding struct {

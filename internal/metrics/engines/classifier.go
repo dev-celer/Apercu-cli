@@ -116,5 +116,6 @@ func addAnalysisWarnings(analysis *pgcontract.MigrationAnalysis, store *warning.
 
 func (e *ClassifierEngine) StoreMetricsToOutput(metrics *output.OutputDatabaseMetrics) error {
 	metrics.Analysis = &e.Analysis
+	metrics.Grading = &e.thresholds
 	return nil
 }

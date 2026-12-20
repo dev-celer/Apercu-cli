@@ -66,6 +66,10 @@ func (w *FindingWarning) GetQuery() *helper.QueryWithAffectedTables {
 	return w.query
 }
 
+func (w *FindingWarning) GetRelation() helper.FullRelationName {
+	return w.relation
+}
+
 func (w *FindingWarning) GetRecommendation() string {
 	return w.finding.Recommendation
 }

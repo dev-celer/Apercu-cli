@@ -5,6 +5,7 @@ import (
 	formathelper "apercu-cli/helper/format"
 	metricshelper "apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning"
+	"apercu-cli/internal/pgclassify/grade"
 	"apercu-cli/internal/pgcontract"
 	"bytes"
 	"fmt"
@@ -105,6 +106,8 @@ type OutputDatabaseMetrics struct {
 	Explains       map[string][]OutputDatabaseExplainQuery `yaml:"explains,omitempty" json:"explains,omitempty"`
 	Storage        OutputDatabaseStorageMetrics            `yaml:"storage" json:"storage"`
 	Analysis       *pgcontract.MigrationAnalysis           `yaml:"analysis,omitempty" json:"analysis,omitempty"`
+	// Grading is the thresholds the analysis was graded on, nil for the defaults
+	Grading *grade.Thresholds `yaml:"-" json:"-"`
 }
 
 func NewOutputDatabaseMetrics() *OutputDatabaseMetrics {

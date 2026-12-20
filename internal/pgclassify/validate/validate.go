@@ -76,7 +76,7 @@ func unboundedReason(timeout session.Timeout) string {
 }
 
 // GateCode is V-02, the statement is not supported in this server version.
-const GateCode pgcontract.Code = "V-02"
+const GateCode = pgcontract.VersionGateCode
 
 // VersionGate checks that a statement is compatible with the production version, and emit errors if it isn't the case.
 // Each error carries the relations the statement names, resolved from the IR since the refused statement keeps no findings.

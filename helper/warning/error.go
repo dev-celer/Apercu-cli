@@ -59,6 +59,10 @@ func (w *ErrorWarning) GetQuery() *helper.QueryWithAffectedTables {
 	return w.query
 }
 
+func (w *ErrorWarning) GetRelation() helper.FullRelationName {
+	return w.relation
+}
+
 // NewErrorWarnings converts an error into one warning per relation it names, so each relation can be ignored on its own.
 // Only errors whose code was registered with RegisterErrorCodes are converted; the others are only reported.
 func NewErrorWarnings(e pgcontract.Error, sql string) []Warning {

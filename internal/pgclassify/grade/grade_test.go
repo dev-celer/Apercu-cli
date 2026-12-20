@@ -35,6 +35,15 @@ func TestRatesTraffic(t *testing.T) {
 	assert.Equal(t, pgcontract.TrafficHot, reads.Traffic(100))
 }
 
+func TestThresholdsTraffic(t *testing.T) {
+	t.Parallel()
+
+	thresholds := Default()
+	assert.Equal(t, pgcontract.TrafficCold, thresholds.Traffic(500, 500, false, false), "a lock blocking neither")
+	assert.Equal(t, pgcontract.TrafficWarm, thresholds.Traffic(500, 5, false, true), "writes blocked only: the write rate")
+	assert.Equal(t, pgcontract.TrafficHot, thresholds.Traffic(500, 5, true, true), "reads blocked too: the busier rate")
+}
+
 func TestMeasureOf(t *testing.T) {
 	t.Parallel()
 

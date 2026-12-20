@@ -22,6 +22,11 @@ type ExplainLinked interface {
 	GetExplainQuery() (source, query string)
 }
 
+// RelationLinked is implemented by warnings reported on a single relation; the zero name when there is none.
+type RelationLinked interface {
+	GetRelation() databasehelper.FullRelationName
+}
+
 // Recommended is implemented by warnings that can carry a safer way to write what raised them; empty when there is none.
 type Recommended interface {
 	GetRecommendation() string

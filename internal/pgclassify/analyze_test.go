@@ -43,6 +43,46 @@ func TestLevelGradingCreatedRelation(t *testing.T) {
 	assert.Equal(t, pgcontract.GradingSourceProd, addColumn.GradingSource, "a size-independent grade counts as production")
 }
 
+func TestCreatedTargets(t *testing.T) {
+	t.Parallel()
+
+	analysis := pgclassify.Analyze(classifytest.Catalog(t), classifytest.Apart(
+		classifytest.Event("CREATE TABLE fresh (id bigint)"),
+		classifytest.Event("CREATE INDEX fresh_id_idx ON fresh (id)"),
+		classifytest.Event("ALTER TABLE orders ADD COLUMN z int"),
+		classifytest.Event("ALTER TABLE fresh RENAME TO renamed"),
+		classifytest.Event("DROP TABLE renamed"),
+	))
+	require.Len(t, analysis.Statements, 5)
+
+	createdOn := func(statement pgcontract.StatementAnalysis, name helper.FullRelationName) (created, found bool) {
+		for _, finding := range statement.Findings {
+			for _, target := range finding.Targets {
+				if target.Relation.Name == name {
+					return target.Created, true
+				}
+			}
+		}
+		return false, false
+	}
+
+	created, found := createdOn(analysis.Statements[1], relationName("fresh"))
+	require.True(t, found, "the index build locks the table")
+	assert.True(t, created, "a table an earlier statement created")
+
+	created, found = createdOn(analysis.Statements[2], relationName("orders"))
+	require.True(t, found)
+	assert.False(t, created, "a table that existed before the migration")
+
+	// Read before the statement's own drop or rename takes effect, as the validators do
+	created, found = createdOn(analysis.Statements[3], relationName("fresh"))
+	require.True(t, found)
+	assert.True(t, created, "renaming a table the migration created")
+	created, found = createdOn(analysis.Statements[4], relationName("renamed"))
+	require.True(t, found)
+	assert.True(t, created, "dropping a table the migration created")
+}
+
 func TestShadowCatalogInAnalyze(t *testing.T) {
 	t.Parallel()
 
