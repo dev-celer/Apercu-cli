@@ -1,7 +1,6 @@
 package output
 
 import (
-	"apercu-cli/helper"
 	metricshelper "apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning"
 	"apercu-cli/internal/pgclassify/grade"
@@ -114,21 +113,19 @@ func NewMigrationOutput() *OutputDatabaseMigration {
 }
 
 type OutputDatabaseMetrics struct {
-	Prod           metricshelper.DatabaseMetrics           `yaml:"prod" json:"prod"`
-	SchemaDiff     map[string]*metricshelper.SchemaDiff    `yaml:"schema_diff,omitempty" json:"schema_diff,omitempty"`
-	RewrittenTable []helper.FullRelationName               `yaml:"rewritten_table,omitempty" json:"rewritten_table,omitempty"`
-	Explains       map[string][]OutputDatabaseExplainQuery `yaml:"explains,omitempty" json:"explains,omitempty"`
-	Storage        OutputDatabaseStorageMetrics            `yaml:"storage" json:"storage"`
-	Analysis       *pgcontract.MigrationAnalysis           `yaml:"analysis,omitempty" json:"analysis,omitempty"`
+	Prod       metricshelper.DatabaseMetrics           `yaml:"prod" json:"prod"`
+	SchemaDiff map[string]*metricshelper.SchemaDiff    `yaml:"schema_diff,omitempty" json:"schema_diff,omitempty"`
+	Explains   map[string][]OutputDatabaseExplainQuery `yaml:"explains,omitempty" json:"explains,omitempty"`
+	Storage    OutputDatabaseStorageMetrics            `yaml:"storage" json:"storage"`
+	Analysis   *pgcontract.MigrationAnalysis           `yaml:"analysis,omitempty" json:"analysis,omitempty"`
 	// Grading is the thresholds the analysis was graded on, nil for the defaults
 	Grading *grade.Thresholds `yaml:"-" json:"-"`
 }
 
 func NewOutputDatabaseMetrics() *OutputDatabaseMetrics {
 	return &OutputDatabaseMetrics{
-		SchemaDiff:     make(map[string]*metricshelper.SchemaDiff),
-		RewrittenTable: make([]helper.FullRelationName, 0),
-		Explains:       make(map[string][]OutputDatabaseExplainQuery),
+		SchemaDiff: make(map[string]*metricshelper.SchemaDiff),
+		Explains:   make(map[string][]OutputDatabaseExplainQuery),
 	}
 }
 

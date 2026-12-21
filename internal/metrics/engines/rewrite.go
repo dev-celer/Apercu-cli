@@ -53,8 +53,6 @@ func (e *RewriteEngine) StoreMetricsToOutput(metrics *output.OutputDatabaseMetri
 	for table, nodeId := range e.postMigrationNode {
 		if preMigrationNode, ok := e.preMigrationNode[table]; ok {
 			if preMigrationNode != nodeId {
-				metrics.RewrittenTable = append(metrics.RewrittenTable, table)
-
 				// Get prod database metrics
 				prod, ok := e.prodMetrics.TablesMetrics[table]
 

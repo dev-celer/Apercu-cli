@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +14,6 @@ import (
 )
 
 const AnalyzeDeltaThreshold = time.Hour * 24
-const MinTableCountForPercentile int = 10
 
 type TablePgClassStats struct {
 	RelId           int64
@@ -129,9 +126,7 @@ func GetDatabaseStats(db *sql.DB) (metricshelper.DatabaseMetrics, error) {
 			RowCount:        s.RowCount,
 			TableSize:       tableSize,
 			WritesPerSecond: wps,
-			WriteActivity:   metricshelper.TableActivityNone,
 			ScanPerSecond:   sps,
-			ReadActivity:    metricshelper.TableActivityNone,
 		}
 	}
 
@@ -154,116 +149,10 @@ func GetDatabaseStats(db *sql.DB) (metricshelper.DatabaseMetrics, error) {
 		return metricshelper.DatabaseMetrics{}, fmt.Errorf("failed to get prod database version: %v", err)
 	}
 
-	metrics := metricshelper.DatabaseMetrics{
+	return metricshelper.DatabaseMetrics{
 		TablesMetrics:     tablesStats,
 		ServerVersion:     float32(v),
 		ServerVersionText: versionPart,
 		DatabaseSize:      databaseSize,
-	}
-	injectTableActivity(&metrics)
-
-	return metrics, nil
-}
-
-func injectTableActivity(databaseMetrics *metricshelper.DatabaseMetrics) {
-	// Guard for small schema
-	if len(databaseMetrics.TablesMetrics) < MinTableCountForPercentile {
-		// Percentile analysis is unreliable on small amount of data point
-		// For small schema apply analysis based on floor / ceiling values only
-		for k, i := range databaseMetrics.TablesMetrics {
-			i.WriteActivity, i.WriteDecision = getActivityFromGuards(i.WritesPerSecond, metricshelper.DefaultHotFloorWriteActivity, metricshelper.DefaultColdCeilingWriteActivity)
-			i.ReadActivity, i.ReadDecision = getActivityFromGuards(i.ScanPerSecond, metricshelper.DefaultHotFloorReadActivity, metricshelper.DefaultColdCeilingReadActivity)
-			databaseMetrics.TablesMetrics[k] = i
-		}
-		return
-	}
-
-	// Extract all data points that pass the floor threshold
-	var rDataPoint, wDataPoint []float64
-	for _, i := range databaseMetrics.TablesMetrics {
-		if i.ScanPerSecond != nil && *i.ScanPerSecond >= metricshelper.DefaultHotFloorReadActivity {
-			rDataPoint = append(rDataPoint, *i.ScanPerSecond)
-		}
-		if i.WritesPerSecond != nil && *i.WritesPerSecond >= metricshelper.DefaultHotFloorWriteActivity {
-			wDataPoint = append(wDataPoint, *i.WritesPerSecond)
-		}
-	}
-	slices.Sort(rDataPoint)
-	slices.Sort(wDataPoint)
-
-	// Extract percentile reference values
-	var rHotValuePercentile, rWarmValuePercentile, wHotValuePercentile, wWarmValuePercentile float64
-	if len(rDataPoint) >= MinTableCountForPercentile {
-		rHotValuePercentile = extractPercentileFromDatapoint(rDataPoint, metricshelper.DefaultHotPercentile)
-		rWarmValuePercentile = extractPercentileFromDatapoint(rDataPoint, metricshelper.DefaultWarmPercentile)
-	}
-	if len(wDataPoint) >= MinTableCountForPercentile {
-		wHotValuePercentile = extractPercentileFromDatapoint(wDataPoint, metricshelper.DefaultHotPercentile)
-		wWarmValuePercentile = extractPercentileFromDatapoint(wDataPoint, metricshelper.DefaultWarmPercentile)
-	}
-
-	// Assign activity to all values
-	for k, i := range databaseMetrics.TablesMetrics {
-		if len(wDataPoint) >= MinTableCountForPercentile {
-			i.WriteActivity, i.WriteDecision = getActivityFromRules(i.WritesPerSecond, wHotValuePercentile, wWarmValuePercentile, metricshelper.DefaultHotFloorWriteActivity, metricshelper.DefaultColdCeilingWriteActivity)
-		} else {
-			i.WriteActivity, i.WriteDecision = getActivityFromGuards(i.WritesPerSecond, metricshelper.DefaultHotFloorWriteActivity, metricshelper.DefaultColdCeilingWriteActivity)
-		}
-
-		if len(rDataPoint) >= MinTableCountForPercentile {
-			i.ReadActivity, i.ReadDecision = getActivityFromRules(i.ScanPerSecond, rHotValuePercentile, rWarmValuePercentile, metricshelper.DefaultHotFloorReadActivity, metricshelper.DefaultColdCeilingReadActivity)
-		} else {
-			i.ReadActivity, i.ReadDecision = getActivityFromGuards(i.ScanPerSecond, metricshelper.DefaultHotFloorReadActivity, metricshelper.DefaultColdCeilingReadActivity)
-		}
-
-		databaseMetrics.TablesMetrics[k] = i
-	}
-}
-
-func getActivityFromGuards(ops *float64, hotFloor, coldCeiling float64) (metricshelper.TableActivity, metricshelper.ActivityDecision) {
-	if ops == nil {
-		return metricshelper.TableActivityNone, metricshelper.ActivityDecisionNone
-	}
-	if *ops >= coldCeiling {
-		return metricshelper.TableActivityHot, metricshelper.ActivityDecisionLowCount
-	} else if *ops >= hotFloor {
-		return metricshelper.TableActivityWarm, metricshelper.ActivityDecisionLowCount
-	}
-	return metricshelper.TableActivityCold, metricshelper.ActivityDecisionLowCount
-}
-
-func getActivityFromRules(ops *float64, hotPercentileValue, warmPercentileValue, hotFloor, coldCeiling float64) (metricshelper.TableActivity, metricshelper.ActivityDecision) {
-	if ops == nil {
-		return metricshelper.TableActivityNone, metricshelper.ActivityDecisionNone
-	}
-
-	if *ops >= hotPercentileValue {
-		if *ops >= hotFloor {
-			return metricshelper.TableActivityHot, metricshelper.ActivityDecisionPercentile
-		}
-		return metricshelper.TableActivityWarm, metricshelper.ActivityDecisionFloor
-	}
-	if *ops >= coldCeiling {
-		return metricshelper.TableActivityWarm, metricshelper.ActivityDecisionCeiling
-	}
-	if *ops >= warmPercentileValue {
-		return metricshelper.TableActivityWarm, metricshelper.ActivityDecisionPercentile
-	}
-	return metricshelper.TableActivityCold, metricshelper.ActivityDecisionPercentile
-}
-
-func extractPercentileFromDatapoint(datapoint []float64, percent float64) float64 {
-	if len(datapoint) == 0 {
-		return 0
-	}
-
-	pos := float64(len(datapoint)-1) * percent
-	i, frac := math.Modf(pos)
-	j := int(i) + 1
-	if j >= len(datapoint) {
-		return datapoint[int(i)]
-	}
-	x := datapoint[j] * frac
-	x += datapoint[int(i)] * (1 - frac)
-	return x
+	}, nil
 }
