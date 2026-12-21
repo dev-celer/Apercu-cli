@@ -1,0 +1,160 @@
+{{- define "plans"}}| Query | Source | Change |
+|---|---|---|
+{{- range .}}
+| {{.Query}} | {{.Source}} | {{.Change}} |
+{{- end}}
+{{- end -}}
+
+<!-- apercu:report -->
+## Aperçu{{with .Badge}} &nbsp;{{.}}{{end}}{{with .ImprovementBadge}} {{.}}{{end}}
+{{range .Description}}
+- {{.}}
+{{- end}}
+{{- with .New}}
+
+### 🆕 New in this run · {{len .}}
+
+<sub>Tick a box to ignore that warning from the next run on, untick it to stop ignoring it.</sub>
+{{range .}}
+{{.}}
+{{- end}}
+{{- end}}
+{{- with .Open}}
+
+### ⏳ Still open · {{len .}}
+{{range .}}
+{{.}}
+{{- end}}
+{{- end}}
+{{- with .Fixed}}
+
+### ✅ Fixed · {{len .}}
+
+<details>
+<summary>{{len .}} fixed since the last run</summary>
+{{range .}}
+{{.}}
+{{- end}}
+
+</details>
+{{- end}}
+{{- with .Ignored}}
+
+### 🙈 Ignored · {{len .}}
+
+<details>
+<summary>{{len .}} ignored · untick a box, or remove the <code>apercu.yaml</code> entry, to stop ignoring a warning</summary>
+{{range .}}
+{{.}}
+{{- end}}
+
+</details>
+{{- end}}
+{{- with .Impact}}
+
+### 🗺️ Impact on database
+
+| Level | Relation | Size | Traffic | Blocked |
+|---|---|--:|---|---|
+{{- range .}}
+| {{.Level}} | {{.Relation}} | {{.Size}} | {{.Traffic}} | {{.Blocked}} |
+{{- end}}
+{{- end}}
+{{- if .AnalysisSummary}}
+
+### 🧾 Full analysis
+
+<details>
+<summary>{{.AnalysisSummary}}</summary>
+{{- with .Rows}}
+
+| # | Statement | Relation | Lock | Held until | Operation | Warnings |
+|--:|---|---|---|---|---|---|
+{{- range .}}
+| {{.Number}} | {{.Statement}} | {{.Relation}} | {{.Lock}} | {{.HeldUntil}} | {{.Op}} | {{.Warnings}} |
+{{- end}}
+{{- end}}
+{{- with .MoreRows}}
+
+{{.}}
+{{- end}}
+
+</details>
+{{- end}}
+{{- if .SchemaDiffSummary}}
+
+### 🗄️ Schema diff
+
+<details>
+<summary>{{.SchemaDiffSummary}}</summary>
+{{- with .SchemaDiff}}
+
+{{fence "diff" .}}
+{{- end}}
+{{- with .MoreDiffLines}}
+
+{{.}}
+{{- end}}
+
+</details>
+{{- end}}
+{{- with .Plans}}
+
+### 🔎 Query plans
+{{- if $.PlansOpen}}
+
+{{template "plans" .}}
+{{- else}}
+
+<details>
+<summary>{{$.PlansSummary}}</summary>
+
+{{template "plans" .}}
+
+</details>
+{{- end}}
+{{- end}}
+{{- if or .Details .MoreQueries}}
+
+#### Details
+{{- range .Details}}
+
+<details>
+<summary>{{.Summary}}</summary>
+
+{{fence "sql" .SQL}}
+
+**Before**
+
+{{fence "" .Before}}
+
+**After**
+
+{{fence "" .After}}
+
+</details>
+{{- end}}
+{{- with .MoreQueries}}
+
+{{.}}
+{{- end}}
+{{- end}}
+{{- with .Logs}}
+
+### 📜 Logs
+{{- range .}}
+
+<details open>
+<summary>{{.Summary}}</summary>
+{{- with .Earlier}}
+
+{{.}}
+{{- end}}
+{{- with .Text}}
+
+{{fence "" .}}
+{{- end}}
+
+</details>
+{{- end}}
+{{- end}}

@@ -193,6 +193,7 @@ func TestReconcile_OpenWhenReproduced(t *testing.T) {
 
 	assert.Empty(t, b.New, "a warning already in LastWarnings is not new")
 	assert.Equal(t, Warnings{w}, b.Open)
+	assert.Empty(t, b.Carried, "a reproduced warning is not carried over")
 	assert.Contains(t, dbState.LastWarnings, w.GetFullCode(), "warning must still be persisted")
 }
 
@@ -214,6 +215,7 @@ func TestReconcile_OpenWhenCarriedOver(t *testing.T) {
 	assert.Empty(t, b.Fixed, "a non-idempotent warning is not fixed by its absence")
 	assert.Empty(t, b.New, "a carried-over warning is not new")
 	assert.Equal(t, []string{prev.GetFullCode()}, fullCodes(b.Open))
+	assert.Equal(t, map[string]bool{prev.GetFullCode(): true}, b.Carried)
 	require.Len(t, store.GetWarningsRaw(), 1, "a carried-over warning is reported")
 	assert.Contains(t, dbState.LastWarnings, prev.GetFullCode(), "carried-over warning must be persisted")
 }
@@ -337,6 +339,7 @@ func TestReconcile_UnignoredCarriedOverComesBackOpen(t *testing.T) {
 	b = store.ReconcileWarningsWithState(&dbState, nil, nil)
 
 	assert.Equal(t, []string{prev.GetFullCode()}, fullCodes(b.Open))
+	assert.Equal(t, map[string]bool{prev.GetFullCode(): true}, b.Carried, "a restored warning is carried over")
 	assert.Empty(t, b.New)
 	assert.Empty(t, b.Ignored)
 	assert.Len(t, store.GetWarningsRaw(), 1)

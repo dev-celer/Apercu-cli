@@ -27,7 +27,7 @@ The channel for events the user should look at, from a missing env var to a lock
 - A warning with a safer form implements the optional `Recommended` interface. Only `FindingWarning` does, from its finding.
 - A warning reported on one relation implements the optional `RelationLinked` interface (finding, V-02 and rewrite warnings), which the report uses to place it on its relation.
 - A failed run reconciles with `ReconcileFailedRun`: the same buckets, but the state is untouched and an idempotent warning that wasn't reproduced stays open, since the step that raises it may not have run.
-- `Decide` turns a run into its merge decision, first match wins: `failed` (a step other than the migration stopped the run), `unsafe` (the migration failed, or a reported High), `review` (a reported Medium, or production statistics unread), else `safe`. A failed seed doesn't count.
+- `Decide` turns a run into its merge decision, first match wins: `failed` (a step other than the migration stopped the run), `unsafe` (the migration failed, or a reported High), `review` (a reported Medium, or production statistics unread), else `safe`. A failed seed doesn't count. It also returns the rule that matched, which the report's reason line reads.
 - `warning_interface` exists only so `pgcontract` can reference `Warning` without importing this package.
 
 ## Decisions and traps

@@ -18,115 +18,6 @@ var (
 	usersRelation  = pgcontract.NewRelation("public", "users", pgcontract.RelationKindTable)
 )
 
-func target(relation pgcontract.Relation, lock pgcontract.Lock) pgcontract.Target {
-	return pgcontract.Target{Relation: relation, Lock: lock}
-}
-
-// testAnalysis is a two statement transaction on orders, then a statement with an error on users.
-func testAnalysis() *pgcontract.MigrationAnalysis {
-	return &pgcontract.MigrationAnalysis{
-		Statements: []pgcontract.StatementAnalysis{
-			{
-				RawSQL:  "ALTER TABLE public.orders\n  ADD COLUMN total int",
-				Command: "ALTER TABLE",
-				Findings: []pgcontract.Finding{
-					{Code: "R-INFO", Severity: pgcontract.SeverityInfo, Message: "metadata only", Targets: []pgcontract.Target{target(ordersRelation, pgcontract.LockAccessExclusive)}},
-				},
-			},
-			{
-				RawSQL:  "CREATE INDEX ON public.orders (total)",
-				Command: "CREATE INDEX",
-				Findings: []pgcontract.Finding{
-					{Code: "R-UNGRADED", Severity: pgcontract.SeverityWarn, Message: "scan | under lock", Targets: []pgcontract.Target{target(ordersRelation, pgcontract.LockShare)}},
-					{Code: "R-GRADED", Severity: pgcontract.SeverityWarn, Level: pgcontract.LevelHigh, Message: "graded", Targets: []pgcontract.Target{target(ordersRelation, pgcontract.LockShare)}},
-				},
-			},
-			{
-				RawSQL:  "ALTER TABLE public.users SET ACCESS METHOD heap2",
-				Command: "ALTER TABLE",
-				Errors:  []pgcontract.Error{{Code: "V-GATE", Message: "not on this version", Versions: pgcontract.AtLeast(18)}},
-				Findings: []pgcontract.Finding{
-					{Code: "R-ERR", Severity: pgcontract.SeverityError, Message: "refused", Targets: []pgcontract.Target{target(usersRelation, pgcontract.LockAccessExclusive)}},
-				},
-			},
-		},
-		Envelopes: []pgcontract.LockEnvelope{
-			{Relation: ordersRelation, Lock: pgcontract.LockAccessExclusive, OpenedBy: 0, StatementsWindow: 2},
-			{Relation: ordersRelation, Lock: pgcontract.LockShare, OpenedBy: 1, StatementsWindow: 1, Covered: true},
-		},
-		Versions: pgcontract.Between(15, 17),
-	}
-}
-
-func TestAnalysisErrors(t *testing.T) {
-	t.Parallel()
-	got := analysisErrors(testAnalysis())
-	require.Len(t, got, 2)
-	assert.Equal(t, AnalysisError{Code: "V-GATE", Message: "not on this version (valid on PostgreSQL 18+)", SQL: "ALTER TABLE public.users SET ACCESS METHOD heap2"}, got[0])
-	assert.Equal(t, "R-ERR", got[1].Code)
-	assert.Nil(t, analysisErrors(nil))
-}
-
-func TestAnalysisNotes_InfoAndUngradedOnly(t *testing.T) {
-	t.Parallel()
-	got := analysisNotes(testAnalysis())
-	require.Len(t, got, 2)
-	assert.Equal(t, AnalysisNote{Code: "R-INFO", Message: "metadata only", Targets: "public.orders"}, got[0])
-	assert.Equal(t, AnalysisNote{Code: "R-UNGRADED", Message: `scan \| under lock`, Targets: "public.orders"}, got[1])
-}
-
-func TestAnalysisLocks_HeldOverTheTransaction(t *testing.T) {
-	t.Parallel()
-	got := analysisLocks(testAnalysis())
-	require.Len(t, got, 3)
-	assert.Equal(t, AnalysisLock{Statement: 1, Command: "ALTER TABLE", Relation: "public.orders", Lock: "ACCESS_EXCLUSIVE", HeldFor: "2 statement(s)"}, got[0])
-	assert.Equal(t, "already held", got[1].HeldFor)
-	assert.Equal(t, AnalysisLock{Statement: 3, Command: "ALTER TABLE", Relation: "public.users", Lock: "ACCESS_EXCLUSIVE", HeldFor: "1 statement(s)"}, got[2])
-}
-
-func TestAnalysisVersions(t *testing.T) {
-	t.Parallel()
-	analysis := testAnalysis()
-	assert.Equal(t, "PostgreSQL 15-17", analysisVersions(analysis))
-
-	analysis.Versions = pgcontract.Between(18, 15)
-	assert.Equal(t, "no supported PostgreSQL version", analysisVersions(analysis))
-
-	assert.Empty(t, analysisVersions(&pgcontract.MigrationAnalysis{}))
-	assert.Empty(t, analysisVersions(nil))
-}
-
-func TestRenderMarkdown_Analysis(t *testing.T) {
-	t.Parallel()
-	o := NewPreviewOutput()
-	o.Migration = NewMigrationOutput()
-	o.Migration.Metrics = NewOutputDatabaseMetrics()
-	o.Migration.Metrics.Analysis = testAnalysis()
-
-	md, err := o.RenderMarkdown()
-	require.NoError(t, err)
-
-	assert.Contains(t, md, "**Runs on PostgreSQL 15-17**")
-	assert.Contains(t, md, "|V-GATE|not on this version (valid on PostgreSQL 18+)|`ALTER TABLE public.users SET ACCESS METHOD heap2`|")
-	assert.Contains(t, md, "<summary><b>ℹ️ Notes</b><sub>2 finding(s) not graded as warnings</sub></summary>")
-	assert.Contains(t, md, "|R-UNGRADED|scan \\| under lock|public.orders|")
-	assert.Contains(t, md, "|1|ALTER TABLE|public.orders|ACCESS_EXCLUSIVE|2 statement(s)|")
-	assert.NotContains(t, md, "R-GRADED", "graded findings are reported as warnings, not notes")
-}
-
-func TestRenderMarkdown_NoAnalysis(t *testing.T) {
-	t.Parallel()
-	o := NewPreviewOutput()
-	o.Migration = NewMigrationOutput()
-	o.Migration.Metrics = NewOutputDatabaseMetrics()
-
-	md, err := o.RenderMarkdown()
-	require.NoError(t, err)
-	assert.NotContains(t, md, "Runs on")
-	assert.NotContains(t, md, "Notes")
-	assert.NotContains(t, md, "Locks")
-}
-
 // V-02 errors become warnings once their code is registered, which the validators do in the classifier.
 func init() {
 	warning.RegisterErrorCodes(pgcontract.VersionGateCode)
@@ -144,8 +35,22 @@ func lockTarget(relation pgcontract.Relation, lock pgcontract.Lock, op pgcontrac
 	return pgcontract.Target{Relation: relation, Lock: lock, OpKind: op, Role: role}
 }
 
+// findingTexts are the message and recommendation the graded findings of reportAnalysis carry, as the rules write them.
+var findingTexts = map[pgcontract.Code][2]string{
+	"V-01":           {"no lock_timeout is set, so this statement can wait indefinitely for its locks", "Start the migration with `SET lock_timeout`"},
+	"V-08":           {"the transaction keeps an ACCESS EXCLUSIVE lock while this statement updates the table", "Commit before the long statement, then run it in batches"},
+	"R-IX-CREATE":    {"every row is read to build the index, and writes wait for the whole build", "Use the `CONCURRENTLY` form, outside a transaction"},
+	"R-AT-ADDFK":     {"every existing row is read and matched against the referenced table", "Add it `NOT VALID`, then `VALIDATE CONSTRAINT` in a later transaction"},
+	"R-IX-DROP":      {"the index and the table behind it are both held at ACCESS EXCLUSIVE", "Use the `CONCURRENTLY` form, outside a transaction"},
+	"R-AT-RENAMECOL": {"the column is renamed in the catalog", ""},
+}
+
 func graded(code pgcontract.Code, level pgcontract.Level, targets ...pgcontract.Target) pgcontract.Finding {
-	return pgcontract.Finding{Code: code, Severity: pgcontract.SeverityWarn, Level: level, Message: string(code), Targets: targets}
+	f := pgcontract.Finding{Code: code, Severity: pgcontract.SeverityWarn, Level: level, Message: string(code), Targets: targets}
+	if texts, ok := findingTexts[code]; ok {
+		f.Message, f.Recommendation = texts[0], texts[1]
+	}
+	return f
 }
 
 // reportAnalysis is a migration shaped like the report mock, numbered from 1:
@@ -277,7 +182,7 @@ func TestStatementNumbers(t *testing.T) {
 func TestFullAnalysis(t *testing.T) {
 	t.Parallel()
 	analysis, reported := reportAnalysis()
-	got := fullAnalysis(analysis, reported)
+	got := fullAnalysis(analysis, statementExposures(analysis), reported)
 
 	assert.Equal(t, 11, got.Shown, "BEGIN, COMMIT and the statements on order_events only are left out")
 
@@ -318,7 +223,7 @@ func TestFullAnalysis(t *testing.T) {
 
 	assert.Equal(t, "UPDATE orders SET status = 'paid'", got.Rows[1].SQL, "the first row of a statement carries its SQL")
 	assert.Empty(t, got.Rows[6].SQL, "a later row leaves it out")
-	assert.Equal(t, FullAnalysis{}, fullAnalysis(nil, nil))
+	assert.Equal(t, FullAnalysis{}, fullAnalysis(nil, nil, nil))
 }
 
 func TestFullAnalysis_UnlinkedWarningOnFirstRow(t *testing.T) {
@@ -327,7 +232,8 @@ func TestFullAnalysis_UnlinkedWarningOnFirstRow(t *testing.T) {
 	statement := pgcontract.StatementAnalysis{RawSQL: "VACUUM", Command: "VACUUM", Findings: []pgcontract.Finding{finding}}
 	statement.Warnings = warning.NewFindingWarnings(finding, statement.RawSQL)
 
-	got := fullAnalysis(&pgcontract.MigrationAnalysis{Statements: []pgcontract.StatementAnalysis{statement}}, statement.Warnings)
+	analysis := &pgcontract.MigrationAnalysis{Statements: []pgcontract.StatementAnalysis{statement}}
+	got := fullAnalysis(analysis, statementExposures(analysis), statement.Warnings)
 	require.Len(t, got.Rows, 1)
 	assert.Equal(t, 1, got.Rows[0].Statement)
 	assert.True(t, got.Rows[0].Relation.IsZero())
@@ -351,7 +257,7 @@ func TestImpactRows(t *testing.T) {
 		customersRelation.Name: {ScanPerSecond: new(500.0), WritesPerSecond: new(0.5)},
 		paymentsRelation.Name:  {ScanPerSecond: new(0.0), WritesPerSecond: new(0.0)},
 	}
-	got := impactRows(metrics, reported)
+	got := impactRows(metrics, statementExposures(analysis), reported)
 
 	type row struct {
 		Relation string
@@ -379,8 +285,8 @@ func TestImpactRows(t *testing.T) {
 	require.NotNil(t, got[2].Prod)
 	assert.Equal(t, int64(48_200_000), got[2].Prod.RowCount)
 	assert.Nil(t, got[4].Prod, "production doesn't know users")
-	assert.Nil(t, impactRows(nil, reported))
-	assert.Nil(t, impactRows(NewOutputDatabaseMetrics(), reported))
+	assert.Nil(t, impactRows(nil, nil, reported))
+	assert.Nil(t, impactRows(NewOutputDatabaseMetrics(), nil, reported))
 }
 
 func TestImpactRows_DefaultThresholds(t *testing.T) {
@@ -388,7 +294,7 @@ func TestImpactRows_DefaultThresholds(t *testing.T) {
 	analysis, reported := reportAnalysis()
 	metrics := NewOutputDatabaseMetrics()
 	metrics.Analysis = analysis
-	got := impactRows(metrics, reported)
+	got := impactRows(metrics, statementExposures(analysis), reported)
 
 	require.Len(t, got, 5)
 	assert.Equal(t, ImpactTraffic{}, got[3].Traffic, "no pin and no production: unknown")
@@ -426,15 +332,21 @@ func TestCodeSpan(t *testing.T) {
 func TestWarningCounts(t *testing.T) {
 	t.Parallel()
 	_, reported := reportAnalysis()
-	o := NewPreviewOutput()
-	o.Warnings.AddWarnings(reported)
-	o.WarningStatus = map[string]warning.WarningStatus{}
+	var fresh, open warning.Warnings
 	for _, w := range reported {
-		o.WarningStatus[w.GetFullCode()] = warning.WarningStatusNew
+		if w.GetFullCode() == "V-01.public.invoices" {
+			open = append(open, w)
+		} else {
+			fresh = append(fresh, w)
+		}
 	}
-	o.WarningStatus["V-01.public.invoices"] = warning.WarningStatusOpen
-	o.FixedWarnings = warning.Warnings{reported[0], reported[1]}
-	o.IgnoredWarnings = warning.IgnoredWarnings{{Warning: reported[2], Source: warning.IgnoredOnPR}}
+	o := NewPreviewOutput()
+	o.SetWarningBuckets(warning.Buckets{
+		New:     fresh,
+		Open:    open,
+		Fixed:   warning.Warnings{reported[0], reported[1]},
+		Ignored: warning.IgnoredWarnings{{Warning: reported[2], Source: warning.IgnoredOnPR}},
+	})
 
 	got := o.warningCounts()
 	require.Len(t, reported, 8)

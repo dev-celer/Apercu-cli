@@ -13,136 +13,14 @@ import (
 	"unicode"
 )
 
-// AnalysisError is a statement that can't run as written, or a finding the classifier reported as an error.
-type AnalysisError struct {
-	Code    string
-	Message string
-	SQL     string
-}
-
-// AnalysisNote is a finding that wasn't turned into a warning: informational, or that couldn't be graded.
-type AnalysisNote struct {
-	Code    string
-	Message string
-	Targets string
-}
-
-// AnalysisLock is one relation a statement locks, and for how many statements the lock is held.
-type AnalysisLock struct {
-	Statement int
-	Command   string
-	Relation  string
-	Lock      string
-	HeldFor   string
-}
-
-// analysisErrors is every error of the migration, in statement order.
-func analysisErrors(analysis *pgcontract.MigrationAnalysis) []AnalysisError {
-	if analysis == nil {
-		return nil
-	}
-	var out []AnalysisError
-	for _, statement := range analysis.Statements {
-		for _, e := range statement.Errors {
-			out = append(out, AnalysisError{Code: string(e.Code), Message: tableCell(errorMessage(e)), SQL: tableCell(statement.RawSQL)})
-		}
-		for _, f := range statement.Findings {
-			if f.Severity == pgcontract.SeverityError {
-				out = append(out, AnalysisError{Code: string(f.Code), Message: tableCell(f.Message), SQL: tableCell(statement.RawSQL)})
-			}
-		}
-	}
-	return out
-}
-
-func errorMessage(e pgcontract.Error) string {
-	if e.Versions.IsUnbounded() {
-		return e.Message
-	}
-	return fmt.Sprintf("%s (valid on PostgreSQL %s)", e.Message, e.Versions)
-}
-
-// analysisNotes is every finding the warnings don't cover: Info, and Warn findings production couldn't grade.
-func analysisNotes(analysis *pgcontract.MigrationAnalysis) []AnalysisNote {
-	if analysis == nil {
-		return nil
-	}
-	var out []AnalysisNote
-	for _, statement := range analysis.Statements {
-		for _, f := range statement.Findings {
-			ungraded := f.Severity == pgcontract.SeverityWarn && !f.Level.Decided()
-			if f.Severity != pgcontract.SeverityInfo && !ungraded {
-				continue
-			}
-			out = append(out, AnalysisNote{Code: string(f.Code), Message: tableCell(f.Message), Targets: findingTargets(f)})
-		}
-	}
-	return out
-}
-
-// findingTargets lists the distinct relations of a finding.
-func findingTargets(f pgcontract.Finding) string {
-	var names []string
-	seen := map[string]bool{}
-	for _, t := range f.Targets {
-		name := t.Relation.String()
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		names = append(names, name)
-	}
-	return strings.Join(names, ", ")
-}
-
-// analysisLocks is every lock the migration takes, with the window it is held over when its transaction runs on.
-func analysisLocks(analysis *pgcontract.MigrationAnalysis) []AnalysisLock {
-	if analysis == nil {
-		return nil
-	}
-	var out []AnalysisLock
-	for i, statement := range analysis.Statements {
-		for _, locked := range statement.LockedRelations() {
-			out = append(out, AnalysisLock{
-				Statement: i + 1,
-				Command:   string(statement.Command),
-				Relation:  locked.Relation.String(),
-				Lock:      locked.Lock.String(),
-				HeldFor:   heldFor(analysis.Envelopes, i, locked.Relation),
-			})
-		}
-	}
-	return out
-}
-
-func heldFor(envelopes []pgcontract.LockEnvelope, statement int, relation pgcontract.Relation) string {
-	for _, envelope := range envelopes {
-		if envelope.OpenedBy != statement || envelope.Relation != relation {
-			continue
-		}
-		if envelope.Covered {
-			return "already held"
-		}
-		return fmt.Sprintf("%d statement(s)", envelope.StatementsWindow)
-	}
-	return "1 statement(s)"
-}
-
-// analysisVersions is the PostgreSQL versions the migration runs on: the production one when it is known.
-func analysisVersions(analysis *pgcontract.MigrationAnalysis) string {
-	if analysis == nil || len(analysis.Statements) == 0 {
-		return ""
-	}
-	if analysis.Versions.IsEmpty() {
-		return "no supported PostgreSQL version"
-	}
-	return "PostgreSQL " + analysis.Versions.String()
+// oneLine collapses every run of whitespace to a single space.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // tableCell keeps a value on a single markdown table cell.
 func tableCell(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	return strings.ReplaceAll(s, "|", `\|`)
+	return strings.ReplaceAll(oneLine(s), "|", `\|`)
 }
 
 // Blocked is the traffic a set of held lock modes keeps out of the relation.
@@ -191,8 +69,11 @@ type exposure struct {
 	end int
 }
 
-// statementExposures maps every statement to the relations it locks or runs holding a lock on.
+// statementExposures maps every statement to the relations it locks or runs holding a lock on, nil without an analysis.
 func statementExposures(analysis *pgcontract.MigrationAnalysis) []map[helper.FullRelationName]*exposure {
+	if analysis == nil {
+		return nil
+	}
 	out := make([]map[helper.FullRelationName]*exposure, len(analysis.Statements))
 	at := func(i int, relation pgcontract.Relation) *exposure {
 		if out[i] == nil {
@@ -321,12 +202,11 @@ type FullAnalysis struct {
 // fullAnalysis lists, statement by statement, the relations it blocks or holds blocked and those it carries a reported
 // warning on. Relations the migration created only show for a warning, and the COMMIT or ROLLBACK closing a
 // transaction is left out: it is the rows' Held until.
-func fullAnalysis(analysis *pgcontract.MigrationAnalysis, reported []warning.Warning) FullAnalysis {
+func fullAnalysis(analysis *pgcontract.MigrationAnalysis, exposures []map[helper.FullRelationName]*exposure, reported []warning.Warning) FullAnalysis {
 	if analysis == nil {
 		return FullAnalysis{}
 	}
 	byCode := reportedByCode(reported)
-	exposures := statementExposures(analysis)
 	var out FullAnalysis
 
 	// sorted is a row with the keys it is ordered by: the relations the statement names first, then by name
@@ -456,7 +336,7 @@ func (b BlockedStatements) String() string {
 // impactRows lists the relations that existed before the run and that it blocks, by level then name. A statement
 // counts for the strongest lock held on the relation while it runs, its own or its transaction's. Indexes are left out:
 // the table they belong to is locked with them.
-func impactRows(metrics *OutputDatabaseMetrics, reported []warning.Warning) []ImpactRow {
+func impactRows(metrics *OutputDatabaseMetrics, exposures []map[helper.FullRelationName]*exposure, reported []warning.Warning) []ImpactRow {
 	if metrics == nil || metrics.Analysis == nil {
 		return nil
 	}
@@ -470,8 +350,8 @@ func impactRows(metrics *OutputDatabaseMetrics, reported []warning.Warning) []Im
 		by       map[Blocked][]int
 	}
 	relations := map[helper.FullRelationName]*blocking{}
-	for i, exposures := range statementExposures(metrics.Analysis) {
-		for name, e := range exposures {
+	for i, statement := range exposures {
+		for name, e := range statement {
 			// The statement counts for its own lock and its transaction's together
 			blocks := blockedBy(e.held.With(e.own))
 			if e.created || e.relation.Kind.IsIndex() || blocks == BlockedNone {
@@ -576,21 +456,26 @@ func codeSpan(s string) string {
 	if s == "" {
 		return ""
 	}
+	fence := strings.Repeat("`", longestRun(s, '`')+1)
+	// A space on each side is stripped by the renderer, and keeps a backtick at the edge apart from the fence
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		s = " " + s + " "
+	}
+	return fence + s + fence
+}
+
+// longestRun is the length of the longest run of c in s.
+func longestRun(s string, c rune) int {
 	longest, run := 0, 0
 	for _, r := range s {
-		if r != '`' {
+		if r != c {
 			run = 0
 			continue
 		}
 		run++
 		longest = max(longest, run)
 	}
-	fence := strings.Repeat("`", longest+1)
-	// A space on each side is stripped by the renderer, and keeps a backtick at the edge apart from the fence
-	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
-		s = " " + s + " "
-	}
-	return fence + s + fence
+	return longest
 }
 
 // WarningCounts is the tally of the warning buckets the report description shows.
@@ -601,26 +486,23 @@ type WarningCounts struct {
 	NewByLevel map[warning.Level]int
 }
 
-// warningCounts tallies the reported warnings by status and level, and the fixed and ignored ones.
+// warningCounts tallies the warning buckets, and the reported warnings by level.
 func (o *PreviewOutput) warningCounts() WarningCounts {
+	b := o.buckets
 	counts := WarningCounts{
-		Fixed:      len(o.FixedWarnings),
-		Ignored:    len(o.IgnoredWarnings),
+		New:        len(b.New),
+		Open:       len(b.Open),
+		Fixed:      len(b.Fixed),
+		Ignored:    len(b.Ignored),
 		ByLevel:    map[warning.Level]int{},
 		NewByLevel: map[warning.Level]int{},
 	}
-	if o.Warnings == nil {
-		return counts
-	}
-	for _, w := range o.Warnings.GetWarnings() {
+	for _, w := range b.New {
 		counts.ByLevel[w.GetLevel()]++
-		switch o.WarningStatus[w.GetFullCode()] {
-		case warning.WarningStatusNew:
-			counts.New++
-			counts.NewByLevel[w.GetLevel()]++
-		case warning.WarningStatusOpen:
-			counts.Open++
-		}
+		counts.NewByLevel[w.GetLevel()]++
+	}
+	for _, w := range b.Open {
+		counts.ByLevel[w.GetLevel()]++
 	}
 	return counts
 }

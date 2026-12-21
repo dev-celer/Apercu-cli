@@ -21,8 +21,6 @@ import (
 const (
 	prodFetchMinCalls = 10
 	prodFetchLimit    = 50
-	// Source of the queries fetched from production
-	pgStatStatementsSource = "pg_stat_statements"
 )
 
 // fetchProdQueriesSQL pulls top-N most expensive normalized queries from
@@ -242,7 +240,7 @@ func (e *ExplainQueryEngine) CollectPreMigrationMetrics() error {
 		})
 	}
 	if len(o) > 0 {
-		e.output[pgStatStatementsSource] = o
+		e.output[output.ExplainSourcePgStatStatements] = o
 	}
 	return nil
 }
@@ -277,7 +275,7 @@ func (e *ExplainQueryEngine) CollectPostMigrationMetrics() error {
 	}
 
 	// Collect metrics for fetched queries
-	pgStats, ok := e.output[pgStatStatementsSource]
+	pgStats, ok := e.output[output.ExplainSourcePgStatStatements]
 	if !ok {
 		return nil
 	}
@@ -290,7 +288,7 @@ func (e *ExplainQueryEngine) CollectPostMigrationMetrics() error {
 		}
 
 		pgStats[idx].PostMigrationRun = e.explainRun(query)
-		e.analyzeAndAttach(pgStatStatementsSource, &pgStats[idx])
+		e.analyzeAndAttach(output.ExplainSourcePgStatStatements, &pgStats[idx])
 	}
 	return nil
 }

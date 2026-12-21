@@ -29,7 +29,7 @@ make test-race
 make test-integration   # -tags integration; needs a docker daemon (testcontainers, PG 15–18)
 make vet                # vets with and without the integration tag
 make fmt                # gofmt -w .
-make golden             # regenerate internal/pgparse/testdata/corpus.golden.yaml (no docker)
+make golden             # regenerate internal/pgparse/testdata/corpus.golden.yaml and output/testdata/*.md (no docker)
 make fixtures           # regenerate internal/pgcatalog/snapshot/testdata from live containers
 make docker-pgproxy     # rebuild the pgproxy image
 ```
@@ -55,7 +55,7 @@ The `preview` flow: `database` (Neon branch) → `migration` (user's tool in Doc
 - `internal/pgclassify`: `AnalyzeWith` walks statements in order; per statement: `session` (transaction group + settings) → `stmt.View` (name resolution) → `rules` (findings: lock + `OpKind` per target) → `shadow` (Declare/Apply/Retire effects into the overlay) → `validate` (V-01…V-07; V-08 held-lock exposure lives in `held_locks.go`). Grading happens late: Workload × Traffic from production, highest level wins, ungraded if any target can't be graded.
 - `internal/pgcontract`: shared vocabulary (locks, `OpKind`, `Finding`, `Severity` vs `Level`, `Version`, `QueryEvent`). Pure types, no I/O. Enum ordinals carry meaning (`max()` = stronger lock / costlier op); lock conflicts use `LockSet`, not ordinals.
 
-Findings become warnings through `helper/warning` (`FindingWarning`): only `WARN` findings with a decided level, one warning per relation, identified by full code `CODE.schema.table`. V-02 errors become High warnings the same way (`ErrorWarning`); other statement errors stay in the report only.
+Findings become warnings through `helper/warning` (`FindingWarning`): only `WARN` findings with a decided level, one warning per relation, identified by full code `CODE.schema.table`. V-02 errors become High warnings the same way (`ErrorWarning`); other statement errors stay in the JSON report only.
 
 ## Traps worth knowing up front
 

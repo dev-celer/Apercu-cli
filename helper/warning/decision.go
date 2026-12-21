@@ -21,17 +21,34 @@ type RunOutcome struct {
 	ProductionRead  bool
 }
 
-// Decide returns the decision for a run's reported warnings, first matching rule wins.
-func Decide(reported []Warning, run RunOutcome) Decision {
+// Rule is the rule of Decide that gave the decision, so a report can explain it.
+type Rule uint8
+
+const (
+	// RuleNone is a run with no failure, no High or Medium warning, and production read
+	RuleNone Rule = iota
+	RuleStepFailed
+	RuleMigrationFailed
+	RuleHigh
+	RuleMedium
+	RuleProductionUnread
+)
+
+// Decide returns the decision for a run's reported warnings and the rule that gave it, first matching rule wins.
+func Decide(reported []Warning, run RunOutcome) (Decision, Rule) {
 	switch {
 	case run.StepFailed:
-		return DecisionFailed
-	case run.MigrationFailed || hasLevel(reported, WarningLevelHigh):
-		return DecisionUnsafe
-	case hasLevel(reported, WarningLevelMedium) || !run.ProductionRead:
-		return DecisionReview
+		return DecisionFailed, RuleStepFailed
+	case run.MigrationFailed:
+		return DecisionUnsafe, RuleMigrationFailed
+	case hasLevel(reported, WarningLevelHigh):
+		return DecisionUnsafe, RuleHigh
+	case hasLevel(reported, WarningLevelMedium):
+		return DecisionReview, RuleMedium
+	case !run.ProductionRead:
+		return DecisionReview, RuleProductionUnread
 	}
-	return DecisionSafe
+	return DecisionSafe, RuleNone
 }
 
 // ImprovementAvailable reports whether a reported warning carries a recommendation.

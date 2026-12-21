@@ -2,7 +2,6 @@ package warning
 
 import (
 	"apercu-cli/config"
-	"apercu-cli/helper"
 	"apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning_interface"
 	"apercu-cli/internal/pgcontract"
@@ -133,36 +132,6 @@ func (s *WarningStore) AddWarningsAndPrint(w []Warning) {
 	}
 }
 
-type WarningPerQuery struct {
-	Query          string
-	AffectedTables []helper.FullRelationName
-	Warnings       []Warning
-}
-
-func (s *WarningStore) GetWarningsPerQuery() []WarningPerQuery {
-	out := make([]WarningPerQuery, 0)
-	for _, w := range s.Warnings {
-		// Ignore all warning that aren't linked to a query
-		if w.GetQuery() == nil {
-			continue
-		}
-
-		idx := slices.IndexFunc(out, func(q WarningPerQuery) bool { return q.Query == w.GetQuery().Query })
-		if idx == -1 {
-			out = append(out, WarningPerQuery{
-				Query:          w.GetQuery().Query,
-				AffectedTables: w.GetQuery().AffectedTables,
-				Warnings:       []Warning{w},
-			})
-			continue
-		}
-
-		out[idx].Warnings = append(out[idx].Warnings, w)
-	}
-
-	return out
-}
-
 func (s *WarningStore) GetWarningsRaw() []Warning {
 	return s.Warnings
 }
@@ -213,6 +182,12 @@ func (s *WarningStore) reconcile(state *config.DatabaseState, ignore IgnoreList,
 		case wasReported:
 			b.Open = append(b.Open, w)
 			reported = append(reported, w)
+			if !reproduced {
+				if b.Carried == nil {
+					b.Carried = make(map[string]bool)
+				}
+				b.Carried[fullCode] = true
+			}
 		default:
 			b.New = append(b.New, w)
 			reported = append(reported, w)

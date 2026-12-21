@@ -32,6 +32,8 @@ type Buckets struct {
 	Open    Warnings
 	Fixed   Warnings
 	Ignored IgnoredWarnings
+	// Carried is the full codes of the Open warnings this run didn't reproduce, restored ones included
+	Carried map[string]bool
 }
 
 // Status maps each reported warning's full code to its status.

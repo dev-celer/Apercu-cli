@@ -20,20 +20,25 @@ func TestDecide(t *testing.T) {
 		reported []Warning
 		run      RunOutcome
 		want     Decision
+		rule     Rule
 	}{
-		{"no warning", nil, prod, DecisionSafe},
-		{"low only", []Warning{low}, prod, DecisionSafe},
-		{"medium", []Warning{low, medium}, prod, DecisionReview},
-		{"production unread", []Warning{low}, RunOutcome{}, DecisionReview},
-		{"high", []Warning{medium, high}, prod, DecisionUnsafe},
-		{"high beats production unread", []Warning{high}, RunOutcome{}, DecisionUnsafe},
-		{"migration failed without warnings", nil, RunOutcome{MigrationFailed: true, ProductionRead: true}, DecisionUnsafe},
-		{"failed step beats high", []Warning{high}, RunOutcome{StepFailed: true, ProductionRead: true}, DecisionFailed},
-		{"failed step beats production unread", nil, RunOutcome{StepFailed: true}, DecisionFailed},
+		{"no warning", nil, prod, DecisionSafe, RuleNone},
+		{"low only", []Warning{low}, prod, DecisionSafe, RuleNone},
+		{"medium", []Warning{low, medium}, prod, DecisionReview, RuleMedium},
+		{"production unread", []Warning{low}, RunOutcome{}, DecisionReview, RuleProductionUnread},
+		{"medium beats production unread", []Warning{medium}, RunOutcome{}, DecisionReview, RuleMedium},
+		{"high", []Warning{medium, high}, prod, DecisionUnsafe, RuleHigh},
+		{"high beats production unread", []Warning{high}, RunOutcome{}, DecisionUnsafe, RuleHigh},
+		{"migration failed without warnings", nil, RunOutcome{MigrationFailed: true, ProductionRead: true}, DecisionUnsafe, RuleMigrationFailed},
+		{"migration failed beats high", []Warning{high}, RunOutcome{MigrationFailed: true, ProductionRead: true}, DecisionUnsafe, RuleMigrationFailed},
+		{"failed step beats high", []Warning{high}, RunOutcome{StepFailed: true, ProductionRead: true}, DecisionFailed, RuleStepFailed},
+		{"failed step beats production unread", nil, RunOutcome{StepFailed: true}, DecisionFailed, RuleStepFailed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, Decide(tc.reported, tc.run))
+			decision, rule := Decide(tc.reported, tc.run)
+			assert.Equal(t, tc.want, decision)
+			assert.Equal(t, tc.rule, rule)
 		})
 	}
 }

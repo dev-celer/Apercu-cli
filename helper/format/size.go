@@ -58,7 +58,7 @@ func UCountPretty(n uint64) string {
 	case n < 1000*1000:
 		str = fmt.Sprintf("%.1fK", float64(n)/1000)
 	default:
-		str = fmt.Sprintf("%.1fM", float64(n)/1000/1000/1000)
+		str = fmt.Sprintf("%.1fM", float64(n)/1000/1000)
 	}
 	return str
 }

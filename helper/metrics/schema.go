@@ -1,6 +1,9 @@
 package metrics
 
 import (
+	"maps"
+	"slices"
+
 	_ "github.com/lib/pq"
 )
 
@@ -260,11 +263,12 @@ func (d *SchemaDiff) GenerateText() string {
 	return text
 }
 
+// GetSchemasDiffText writes the diff of every schema, by schema name; nil when there is none.
 func GetSchemasDiffText(schemasDiff map[string]*SchemaDiff) *string {
 	var text string
 
-	for schemaName, diff := range schemasDiff {
-		if diff != nil {
+	for _, schemaName := range slices.Sorted(maps.Keys(schemasDiff)) {
+		if diff := schemasDiff[schemaName]; diff != nil {
 			text += "\n" + schemaName + ":\n" + diff.GenerateText() + "\n"
 		}
 	}
