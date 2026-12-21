@@ -1,11 +1,11 @@
 <!-- apercu:report -->
 ## Aperçu &nbsp;![Not safe to merge](https://img.shields.io/badge/Not_safe_to_merge-cf222e?style=for-the-badge) ![Improvement available](https://img.shields.io/badge/Improvement_available-0969da?style=for-the-badge)
 
-- ⛔ **6 High warnings are open**, 3 of them new in this run
+- ⛔ **5 High warnings are open**, 3 of them new in this run
 - 🐘 PostgreSQL **16.4** · 2 migrations · 15 statements
 - 📦 Database size **+840.0 MiB** on the preview, ≈ **+4.5 GiB** on production
 - 📝 WAL generated **1.2 GiB** on the preview, ≈ **6.6 GiB** on production
-- 🆕 **9** new &nbsp;·&nbsp; ⏳ **4** still open &nbsp;·&nbsp; ✅ **2** fixed this run &nbsp;·&nbsp; 🙈 **2** ignored
+- 🆕 **9** new &nbsp;·&nbsp; ⏳ **3** still open &nbsp;·&nbsp; ✅ **2** fixed this run &nbsp;·&nbsp; 🙈 **2** ignored
 
 ### 🆕 New in this run · 9
 
@@ -21,11 +21,10 @@
 - [ ] 🔵 **Low** · `R-IX-DROP.public.invoices` · #11 `DROP INDEX invoices_status_idx`<br>the index and the table behind it are both held at ACCESS EXCLUSIVE<br>💡 *Use the `CONCURRENTLY` form, outside a transaction* <!-- apercu:w=R-IX-DROP.public.invoices -->
 - [ ] 🔵 **Low** · `R-IX-DROP.public.invoices_status_idx` · #11 `DROP INDEX invoices_status_idx`<br>the index and the table behind it are both held at ACCESS EXCLUSIVE<br>💡 *Use the `CONCURRENTLY` form, outside a transaction* <!-- apercu:w=R-IX-DROP.public.invoices_status_idx -->
 
-### ⏳ Still open · 4
+### ⏳ Still open · 3
 
 - [ ] 🔴 **High** · `V-01.public.invoices` · #10–11<br>no lock_timeout is set, so this statement can wait indefinitely for its locks<br>💡 *Start the migration with `SET lock_timeout`* <!-- apercu:w=V-01.public.invoices -->
 - [ ] 🔴 **High** · `R-AT-TYPE.public.payments` · carried over · `ALTER TABLE payments ALTER COLUMN amount TYPE numeric(12,2)`<br>integer and numeric(12,2) do not share a representation, so every row is rewritten under ACCESS EXCLUSIVE <!-- apercu:w=R-AT-TYPE.public.payments -->
-- [ ] 🔴 **High** · `TABLE_REWRITTEN.public.payments` · carried over<br>Table public.payments was rewritten, in production this table is 6.1 GiB (9.8M rows) <!-- apercu:w=TABLE_REWRITTEN.public.payments -->
 - [ ] 🔵 **Low** · `MISSING_ENV_VAR.ANALYTICS_URL` · recurring<br>Missing environment variable used in config (ANALYTICS_URL) <!-- apercu:w=MISSING_ENV_VAR.ANALYTICS_URL -->
 
 ### ✅ Fixed · 2

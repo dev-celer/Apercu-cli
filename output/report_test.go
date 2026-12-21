@@ -97,7 +97,6 @@ func unsafeOutput() *PreviewOutput {
 		Message: "integer and numeric(12,2) do not share a representation, so every row is rewritten under ACCESS EXCLUSIVE",
 		Targets: []pgcontract.Target{{Relation: paymentsRelation, Lock: pgcontract.LockAccessExclusive}},
 	}, "ALTER TABLE payments ALTER COLUMN amount TYPE numeric(12,2)")[0]
-	rewritten := warning.NewRewriteWarning(paymentsRelation.Name, &payments)
 	envVar := &warning.NewMissingEnvVarsWarnings("ANALYTICS_URL")[0]
 
 	var fresh, open warning.Warnings
@@ -108,7 +107,7 @@ func unsafeOutput() *PreviewOutput {
 			fresh = append(fresh, w)
 		}
 	}
-	open = append(open, typeChange, rewritten, envVar)
+	open = append(open, typeChange, envVar)
 
 	var renamed warning.Warning
 	for _, statement := range analysis.Statements {
@@ -136,7 +135,7 @@ func unsafeOutput() *PreviewOutput {
 			{Warning: renamed, Source: warning.IgnoredOnPR},
 			{Warning: warning.NewWALSizeWarning(6_800<<20, 40<<30), Source: warning.IgnoredInConfig},
 		},
-		Carried: map[string]bool{typeChange.GetFullCode(): true, rewritten.GetFullCode(): true},
+		Carried: map[string]bool{typeChange.GetFullCode(): true},
 	})
 	o.Decide()
 	return o

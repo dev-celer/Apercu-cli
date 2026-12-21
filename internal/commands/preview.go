@@ -74,7 +74,7 @@ func preview(cmd *cobra.Command, args []string) error {
 	// On failure, bucket the warnings without saving the state, then report the step that stopped the run
 	var metricHandler *metrics.MetricsHandler
 	fail := func(step output.FailedStep, err error) error {
-		previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileFailedRun(&dbState, ignoreList, metricHandler.GetProdMetrics()))
+		previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileFailedRun(&dbState, ignoreList))
 		return ErrorAndExit(step, err, previewOutput)
 	}
 
@@ -141,7 +141,7 @@ func preview(cmd *cobra.Command, args []string) error {
 	}
 
 	// Reconcile warnings with the state
-	previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileWarningsWithState(&dbState, ignoreList, metricHandler.GetProdMetrics()))
+	previewOutput.SetWarningBuckets(previewOutput.Warnings.ReconcileWarningsWithState(&dbState, ignoreList))
 
 	// Save the state; the warnings are already reconciled, so a failure here doesn't go through fail
 	state.Databases[dbName] = dbState

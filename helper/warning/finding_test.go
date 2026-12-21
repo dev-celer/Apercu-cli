@@ -123,7 +123,7 @@ func TestFindingWarningConverter_RoundTrip(t *testing.T) {
 	f := newTestFinding(pgcontract.LevelHigh, findingOrders, findingUsers)
 	f.GradingSource = pgcontract.GradingSourceDefault
 	for _, w := range NewFindingWarnings(f, "q") {
-		got := roundTrip(t, w, nil)
+		got := roundTrip(t, w)
 		assertEquivalent(t, w, got)
 		assert.Equal(t, w.GetQuery(), got.GetQuery())
 		assert.Equal(t, pgcontract.GradingSourceDefault, got.(*FindingWarning).finding.GradingSource)
@@ -138,10 +138,10 @@ func TestFindingWarning_Recommendation(t *testing.T) {
 	w := NewFindingWarnings(f, "q")[0]
 	require.Implements(t, (*Recommended)(nil), w)
 	assert.Equal(t, "do it the safe way", w.(Recommended).GetRecommendation())
-	assert.Equal(t, "do it the safe way", roundTrip(t, w, nil).(Recommended).GetRecommendation(), "a carried-over warning keeps it")
+	assert.Equal(t, "do it the safe way", roundTrip(t, w).(Recommended).GetRecommendation(), "a carried-over warning keeps it")
 
 	none := NewFindingWarnings(newTestFinding(pgcontract.LevelHigh, findingOrders), "q")[0]
-	assert.Empty(t, roundTrip(t, none, nil).(Recommended).GetRecommendation())
+	assert.Empty(t, roundTrip(t, none).(Recommended).GetRecommendation())
 	assert.NotContains(t, string(mustState(t, none)), "recommendation", "an empty one stays out of the payload")
 
 	_, isRecommended := NewErrorWarnings(newTestError(findingOrders), "q")[0].(Recommended)
@@ -155,7 +155,7 @@ func TestFindingWarningConverter_UnregisteredCodeSkipped(t *testing.T) {
 	f.Code = "R-TEST-UNREGISTERED"
 	w := NewFindingWarnings(f, "q")[0]
 
-	assert.Nil(t, rebuildWarning(w.GetFullCode(), mustState(t, w), nil))
+	assert.Nil(t, rebuildWarning(w.GetFullCode(), mustState(t, w)))
 }
 
 func TestReconcile_FindingIgnoredPerRelation(t *testing.T) {
@@ -174,7 +174,7 @@ func TestReconcile_FindingIgnoredPerRelation(t *testing.T) {
 		store.AddWarning(w)
 	}
 
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 	assert.Equal(t, Warnings{users}, b.New, "users is new")
 	assert.Equal(t, IgnoredWarnings{{Warning: orders, Source: IgnoredOnPR}}, b.Ignored, "orders was reported last run and is now ignored")
 	assert.Equal(t, []Warning{users}, store.GetWarningsRaw(), "only orders is filtered out")

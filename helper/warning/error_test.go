@@ -65,7 +65,7 @@ func TestErrorWarningConverter_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	for _, w := range NewErrorWarnings(newTestError(findingOrders, findingUsers), "q") {
-		got := roundTrip(t, w, nil)
+		got := roundTrip(t, w)
 		assertEquivalent(t, w, got)
 		assert.Equal(t, w.GetQuery(), got.GetQuery())
 		assert.Equal(t, w.(*ErrorWarning).err, got.(*ErrorWarning).err)

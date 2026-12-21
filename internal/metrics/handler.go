@@ -80,8 +80,6 @@ func initializeEngines(prodDb, previewDb *sql.DB, prodStats metricshelper.Databa
 
 	enginesList = append(enginesList, engines.NewSizeEngine(previewDb, prodStats, warningStore))
 
-	enginesList = append(enginesList, engines.NewRewriteEngine(previewDb, prodStats, warningStore))
-
 	return enginesList, nil
 }
 
@@ -104,14 +102,6 @@ func (h *MetricsHandler) CollectPostMigrationMetrics(pgProxyLogs string) error {
 		}
 	}
 	return nil
-}
-
-// GetProdMetrics returns the production metrics collected when the handler was created.
-func (h *MetricsHandler) GetProdMetrics() *metricshelper.DatabaseMetrics {
-	if h == nil || h.output == nil {
-		return nil
-	}
-	return &h.output.Prod
 }
 
 // GetProduction reports what was read from production: its statistics, read when the handler was created, and version.

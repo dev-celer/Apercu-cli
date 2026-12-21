@@ -314,6 +314,6 @@ func carriedOver(t *testing.T, code pgcontract.Code, warnings []warning.Warning)
 	require.NotEmpty(t, dbState.LastWarnings, "test setup: %s produced no warning", code)
 
 	store := warning.NewWarningStore()
-	store.ReconcileWarningsWithState(&dbState, nil, nil)
+	store.ReconcileWarningsWithState(&dbState, nil)
 	return len(store.GetWarningsRaw())
 }

@@ -2,7 +2,6 @@ package warning
 
 import (
 	"apercu-cli/helper"
-	"apercu-cli/helper/metrics"
 	"apercu-cli/internal/pgcontract"
 	"encoding/json"
 	"fmt"
@@ -117,7 +116,7 @@ func NewFindingWarnings(f pgcontract.Finding, sql string) []Warning {
 	return warnings
 }
 
-func findingWarningConverter(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+func findingWarningConverter(state json.RawMessage) Warning {
 	v := FindingWarningState{}
 	err := json.Unmarshal(state, &v)
 	if err != nil {

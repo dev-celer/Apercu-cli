@@ -2,7 +2,6 @@ package warning
 
 import (
 	databasehelper "apercu-cli/helper"
-	"apercu-cli/helper/metrics"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -96,21 +95,21 @@ func init() {
 		return &v, nil
 	}
 
-	warningConverter[CodeExplainQueryPathNotFound] = func(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+	warningConverter[CodeExplainQueryPathNotFound] = func(state json.RawMessage) Warning {
 		s, err := extractState(state)
 		if err != nil {
 			return nil
 		}
 		return NewExplainQueryFileWarning(CodeExplainQueryPathNotFound, s.Path)
 	}
-	warningConverter[CodeExplainQueryNoQueries] = func(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+	warningConverter[CodeExplainQueryNoQueries] = func(state json.RawMessage) Warning {
 		s, err := extractState(state)
 		if err != nil {
 			return nil
 		}
 		return NewExplainQueryFileWarning(CodeExplainQueryNoQueries, s.Path)
 	}
-	warningConverter[CodeExplainQueryFailedToReadFile] = func(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+	warningConverter[CodeExplainQueryFailedToReadFile] = func(state json.RawMessage) Warning {
 		s, err := extractState(state)
 		if err != nil {
 			return nil
@@ -181,10 +180,10 @@ func (w *ExplainQueryProdFetch) GetQuery() *databasehelper.QueryWithAffectedTabl
 }
 
 func init() {
-	warningConverter[CodeExplainQueryStatStatementsMissing] = func(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+	warningConverter[CodeExplainQueryStatStatementsMissing] = func(state json.RawMessage) Warning {
 		return NewExplainQueryProdFetchWarning(CodeExplainQueryStatStatementsMissing, "")
 	}
-	warningConverter[CodeExplainQueryProdFetchFailed] = func(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+	warningConverter[CodeExplainQueryProdFetchFailed] = func(state json.RawMessage) Warning {
 		return NewExplainQueryProdFetchWarning(CodeExplainQueryProdFetchFailed, "")
 	}
 }
@@ -258,7 +257,7 @@ func (w *ExplainPlanOrderingRegression) GetStateValues() (json.RawMessage, error
 }
 
 func init() {
-	warningConverter[CodeExplainQueryPlanOrderingRegression] = func(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+	warningConverter[CodeExplainQueryPlanOrderingRegression] = func(state json.RawMessage) Warning {
 		v := ExplainPlanOrderingRegressionState{}
 		err := json.Unmarshal(state, &v)
 		if err != nil {
@@ -332,7 +331,7 @@ func (w *ExplainPlanScanRegression) GetStateValues() (json.RawMessage, error) {
 }
 
 func init() {
-	warningConverter[CodeExplainQueryPlanScanRegression] = func(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+	warningConverter[CodeExplainQueryPlanScanRegression] = func(state json.RawMessage) Warning {
 		v := ExplainPlanScanRegressionState{}
 		err := json.Unmarshal(state, &v)
 		if err != nil {
@@ -398,7 +397,7 @@ func (w *ExplainQueryBricked) GetStateValues() (json.RawMessage, error) {
 }
 
 func init() {
-	warningConverter[CodeExplainQueryBricked] = func(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+	warningConverter[CodeExplainQueryBricked] = func(state json.RawMessage) Warning {
 		v := ExplainQueryBrickedState{}
 		if err := json.Unmarshal(state, &v); err != nil {
 			slog.Debug("Failed to unmarshal state", "error", err)

@@ -2,7 +2,6 @@ package warning
 
 import (
 	"apercu-cli/config"
-	"apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning_interface"
 	"apercu-cli/internal/pgcontract"
 	"encoding/json"
@@ -58,14 +57,14 @@ func FormatKey(key string) string {
 }
 
 // rebuildWarning rebuilds a warning from its state payload, nil when its code has no converter or the payload is unusable.
-func rebuildWarning(fullCode string, state json.RawMessage, prodMetrics *metrics.DatabaseMetrics) Warning {
+func rebuildWarning(fullCode string, state json.RawMessage) Warning {
 	f, ok := warningConverter[codeOf(fullCode)]
 	if !ok {
 		slog.Debug("unknown code", "fullCode", fullCode)
 		return nil
 	}
 
-	w := f(state, prodMetrics)
+	w := f(state)
 	if isNilWarning(w) {
 		slog.Debug("warning could not be rebuilt from state", "fullCode", fullCode)
 		return nil
@@ -74,7 +73,7 @@ func rebuildWarning(fullCode string, state json.RawMessage, prodMetrics *metrics
 }
 
 // registerConverter gives each code the converter, keeping the one a code already has.
-func registerConverter(converter func(state json.RawMessage, prodMetrics *metrics.DatabaseMetrics) Warning, codes ...pgcontract.Code) {
+func registerConverter(converter func(state json.RawMessage) Warning, codes ...pgcontract.Code) {
 	for _, c := range codes {
 		if _, exists := warningConverter[Code(c)]; exists {
 			slog.Debug("code already has a converter, skipping", "code", c)
@@ -90,7 +89,7 @@ func codeOf(fullCode string) Code {
 	return Code(code)
 }
 
-var warningConverter map[Code]func(state json.RawMessage, prodMetrics *metrics.DatabaseMetrics) Warning = make(map[Code]func(state json.RawMessage, prodMetrics *metrics.DatabaseMetrics) Warning)
+var warningConverter = make(map[Code]func(state json.RawMessage) Warning)
 
 type WarningStore struct {
 	Warnings []Warning `json:"warnings" yaml:"warnings"`
@@ -143,8 +142,8 @@ func (s *WarningStore) GetWarnings() []Warning {
 // ReconcileWarningsWithState sorts this run's warnings into the New, Open, Fixed and Ignored buckets against the last
 // run's state (rules in docs/warning.md), then updates the state. Parked warnings count as reported last run, so one no
 // longer ignored is open again. The store is left with the reported warnings: this run's, then the carried-over ones.
-func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, ignore IgnoreList, prodMetrics *metrics.DatabaseMetrics) Buckets {
-	b, persisted, parked := s.reconcile(state, ignore, prodMetrics, true)
+func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, ignore IgnoreList) Buckets {
+	b, persisted, parked := s.reconcile(state, ignore, true)
 	state.LastWarnings = stateOf(persisted)
 	state.IgnoredLastWarnings = stateOf(parked)
 	return b
@@ -152,14 +151,14 @@ func (s *WarningStore) ReconcileWarningsWithState(state *config.DatabaseState, i
 
 // ReconcileFailedRun sorts the warnings of a run that stopped early like ReconcileWarningsWithState, but leaves the
 // state untouched and keeps an idempotent warning that wasn't reproduced open: the step reproducing it may not have run.
-func (s *WarningStore) ReconcileFailedRun(state *config.DatabaseState, ignore IgnoreList, prodMetrics *metrics.DatabaseMetrics) Buckets {
-	b, _, _ := s.reconcile(state, ignore, prodMetrics, false)
+func (s *WarningStore) ReconcileFailedRun(state *config.DatabaseState, ignore IgnoreList) Buckets {
+	b, _, _ := s.reconcile(state, ignore, false)
 	return b
 }
 
 // reconcile buckets the warnings and returns those to persist in last_warnings and to park in ignored_last_warnings.
 // An incomplete run fixes nothing.
-func (s *WarningStore) reconcile(state *config.DatabaseState, ignore IgnoreList, prodMetrics *metrics.DatabaseMetrics, complete bool) (b Buckets, persisted, parked []Warning) {
+func (s *WarningStore) reconcile(state *config.DatabaseState, ignore IgnoreList, complete bool) (b Buckets, persisted, parked []Warning) {
 	last := make(map[string]json.RawMessage, len(state.LastWarnings)+len(state.IgnoredLastWarnings))
 	maps.Copy(last, state.IgnoredLastWarnings)
 	maps.Copy(last, state.LastWarnings)
@@ -201,7 +200,7 @@ func (s *WarningStore) reconcile(state *config.DatabaseState, ignore IgnoreList,
 		classify(w, true, wasReported)
 	}
 	for _, fullCode := range slices.Sorted(maps.Keys(last)) {
-		if w := rebuildWarning(fullCode, last[fullCode], prodMetrics); w != nil {
+		if w := rebuildWarning(fullCode, last[fullCode]); w != nil {
 			classify(w, false, true)
 		}
 	}
@@ -211,7 +210,7 @@ func (s *WarningStore) reconcile(state *config.DatabaseState, ignore IgnoreList,
 		if _, ok := ignored[fullCode]; ok {
 			continue
 		}
-		if w := rebuildWarning(fullCode, payload, prodMetrics); w != nil {
+		if w := rebuildWarning(fullCode, payload); w != nil {
 			ignored[fullCode] = w
 		}
 	}

@@ -2,7 +2,6 @@ package warning
 
 import (
 	"apercu-cli/helper"
-	"apercu-cli/helper/metrics"
 	"apercu-cli/internal/pgcontract"
 	"encoding/json"
 	"log/slog"
@@ -94,7 +93,7 @@ func NewErrorWarnings(e pgcontract.Error, sql string) []Warning {
 	return warnings
 }
 
-func errorWarningConverter(state json.RawMessage, _ *metrics.DatabaseMetrics) Warning {
+func errorWarningConverter(state json.RawMessage) Warning {
 	v := ErrorWarningState{}
 	if err := json.Unmarshal(state, &v); err != nil {
 		slog.Debug("Failed to unmarshal state", "error", err)

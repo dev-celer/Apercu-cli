@@ -2,8 +2,6 @@ package warning
 
 import (
 	"apercu-cli/config"
-	"apercu-cli/helper"
-	metricshelper "apercu-cli/helper/metrics"
 	"apercu-cli/internal/pgcontract"
 	"encoding/json"
 	"testing"
@@ -14,9 +12,9 @@ import (
 
 // roundTrip serializes a warning's state and rebuilds it through the converter registry, as when a warning is
 // persisted to the state file and read back on the next run.
-func roundTrip(t *testing.T, w Warning, prodMetrics *metricshelper.DatabaseMetrics) Warning {
+func roundTrip(t *testing.T, w Warning) Warning {
 	t.Helper()
-	got := rebuildWarning(w.GetFullCode(), mustState(t, w), prodMetrics)
+	got := rebuildWarning(w.GetFullCode(), mustState(t, w))
 	require.NotNil(t, got, "expected a reconstructed warning")
 	return got
 }
@@ -43,14 +41,6 @@ func assertEquivalent(t *testing.T, want, got Warning) {
 func TestConverterRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	prodMetrics := metricshelper.DatabaseMetrics{
-		DatabaseSize:  0,
-		ServerVersion: 0,
-		TablesMetrics: map[helper.FullRelationName]metricshelper.TableMetrics{
-			helper.FullRelationName{Schema: "public", Table: "orders"}: {RowCount: 1000, TableSize: 5 * 1024 * 1024 * 1024},
-		},
-	}
-
 	cases := []struct {
 		name string
 		w    Warning
@@ -69,20 +59,13 @@ func TestConverterRoundTrip(t *testing.T) {
 		{"migration_table_not_found", &MigrationTableNotFound{}},
 		{"seed_file_open_err", NewSeedingError(CodeFailedToOpenSeedFile, "seeds/a.sql")},
 		{"seed_file_not_found", NewSeedingError(CodeSeedFileNotFound, "seeds/b.sql")},
-		{
-			"table_rewritten",
-			NewRewriteWarning(
-				helper.FullRelationName{Schema: "public", Table: "orders"},
-				&metricshelper.TableMetrics{RowCount: 1000, TableSize: 5 * 1024 * 1024 * 1024},
-			),
-		},
 		{"finding_warning", NewFindingWarnings(newTestFinding(pgcontract.LevelMedium, findingOrders), "ALTER TABLE public.orders ...")[0]},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.NotNil(t, tc.w, "test setup: warning constructor returned nil")
-			got := roundTrip(t, tc.w, &prodMetrics)
+			got := roundTrip(t, tc.w)
 			assertEquivalent(t, tc.w, got)
 		})
 	}
@@ -125,7 +108,7 @@ func TestStatePersistenceRoundTrip(t *testing.T) {
 			var parsed config.State
 			require.NoError(t, json.Unmarshal(data, &parsed))
 
-			got := rebuildWarning(tc.w.GetFullCode(), parsed.Databases["db"].LastWarnings[tc.w.GetFullCode()], nil)
+			got := rebuildWarning(tc.w.GetFullCode(), parsed.Databases["db"].LastWarnings[tc.w.GetFullCode()])
 			assertEquivalent(t, tc.w, got)
 		})
 	}
@@ -134,7 +117,7 @@ func TestStatePersistenceRoundTrip(t *testing.T) {
 func TestRebuildWarning_UnknownCodeSkipped(t *testing.T) {
 	t.Parallel()
 
-	assert.Nil(t, rebuildWarning("TOTALLY_UNKNOWN_CODE.key", json.RawMessage(`{"path":"x"}`), nil))
+	assert.Nil(t, rebuildWarning("TOTALLY_UNKNOWN_CODE.key", json.RawMessage(`{"path":"x"}`)))
 }
 
 func TestWarningStore_AddIgnoresNil(t *testing.T) {
@@ -173,7 +156,7 @@ func TestReconcile_NewWarning(t *testing.T) {
 	store.AddWarning(w)
 
 	dbState := config.NewDatabaseState()
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Equal(t, Warnings{w}, b.New, "a warning absent from last run is new")
 	assert.Empty(t, b.Open)
@@ -189,7 +172,7 @@ func TestReconcile_OpenWhenReproduced(t *testing.T) {
 
 	store := NewWarningStore()
 	store.AddWarning(w)
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Empty(t, b.New, "a warning already in LastWarnings is not new")
 	assert.Equal(t, Warnings{w}, b.Open)
@@ -210,7 +193,7 @@ func TestReconcile_OpenWhenCarriedOver(t *testing.T) {
 	dbState.LastWarnings[prev.GetFullCode()] = mustState(t, prev)
 
 	store := NewWarningStore() // empty: warning not reproduced this run
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Empty(t, b.Fixed, "a non-idempotent warning is not fixed by its absence")
 	assert.Empty(t, b.New, "a carried-over warning is not new")
@@ -232,7 +215,7 @@ func TestReconcile_FixedWhenIdempotentGone(t *testing.T) {
 	dbState.LastWarnings[prev.GetFullCode()] = mustState(t, prev)
 
 	store := NewWarningStore() // empty this run
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Equal(t, []string{prev.GetFullCode()}, fullCodes(b.Fixed))
 	assert.Empty(t, b.Open)
@@ -251,7 +234,7 @@ func TestReconcile_IgnoredWhenReproduced(t *testing.T) {
 
 	store := NewWarningStore()
 	store.AddWarning(w)
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Empty(t, b.New)
 	assert.Equal(t, IgnoredWarnings{{Warning: w, Source: IgnoredOnPR}}, b.Ignored)
@@ -272,7 +255,7 @@ func TestReconcile_IgnoredCarriedOverIsParked(t *testing.T) {
 	dbState.LastWarnings[prev.GetFullCode()] = mustState(t, prev)
 
 	store := NewWarningStore() // not reproduced: it would otherwise be carried over
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Equal(t, map[string]IgnoreSource{prev.GetFullCode(): IgnoredOnPR}, ignoredSources(b.Ignored))
 	assert.Empty(t, b.Fixed, "an ignored warning is not fixed")
@@ -291,7 +274,7 @@ func TestReconcile_IgnoredReproducedNonIdempotentIsParked(t *testing.T) {
 
 	store := NewWarningStore()
 	store.AddWarning(w)
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Equal(t, IgnoredWarnings{{Warning: w, Source: IgnoredOnPR}}, b.Ignored)
 	assert.Equal(t, mustState(t, w), dbState.IgnoredLastWarnings[w.GetFullCode()],
@@ -308,7 +291,7 @@ func TestReconcile_IgnoredRebuiltFromIgnoredWarnings(t *testing.T) {
 	dbState.IgnoredWarnings["TOTALLY_UNKNOWN_CODE.key"] = json.RawMessage(`{"path":"x"}`)
 
 	store := NewWarningStore()
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	require.Len(t, b.Ignored, 1, "an unregistered code can't be rebuilt and is skipped")
 	assertEquivalent(t, w, b.Ignored[0].Warning)
@@ -324,19 +307,19 @@ func TestReconcile_UnignoredCarriedOverComesBackOpen(t *testing.T) {
 
 	// Ignored: parked
 	dbState.IgnoredWarnings[prev.GetFullCode()] = mustState(t, prev)
-	NewWarningStore().ReconcileWarningsWithState(&dbState, nil, nil)
+	NewWarningStore().ReconcileWarningsWithState(&dbState, nil)
 	require.Contains(t, dbState.IgnoredLastWarnings, prev.GetFullCode())
 	require.Empty(t, dbState.LastWarnings)
 
 	// Still ignored: stays parked
-	b := NewWarningStore().ReconcileWarningsWithState(&dbState, nil, nil)
+	b := NewWarningStore().ReconcileWarningsWithState(&dbState, nil)
 	assert.Equal(t, map[string]IgnoreSource{prev.GetFullCode(): IgnoredOnPR}, ignoredSources(b.Ignored))
 	require.Contains(t, dbState.IgnoredLastWarnings, prev.GetFullCode())
 
 	// Un-ignored: restored as still open
 	delete(dbState.IgnoredWarnings, prev.GetFullCode())
 	store := NewWarningStore()
-	b = store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b = store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Equal(t, []string{prev.GetFullCode()}, fullCodes(b.Open))
 	assert.Equal(t, map[string]bool{prev.GetFullCode(): true}, b.Carried, "a restored warning is carried over")
@@ -356,13 +339,13 @@ func TestReconcile_UnignoredIdempotentComesBackNew(t *testing.T) {
 
 	store := NewWarningStore()
 	store.AddWarning(w)
-	store.ReconcileWarningsWithState(&dbState, nil, nil)
+	store.ReconcileWarningsWithState(&dbState, nil)
 
 	// Un-ignored, reproduced by the next run
 	delete(dbState.IgnoredWarnings, w.GetFullCode())
 	store = NewWarningStore()
 	store.AddWarning(w)
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Equal(t, Warnings{w}, b.New)
 	assert.Empty(t, b.Ignored)
@@ -377,7 +360,7 @@ func TestReconcile_StateWithoutMaps(t *testing.T) {
 
 	store := NewWarningStore()
 	store.AddWarning(w)
-	b := store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b := store.ReconcileWarningsWithState(&dbState, nil)
 
 	assert.Equal(t, Warnings{w}, b.New)
 	assert.Contains(t, dbState.LastWarnings, w.GetFullCode())
@@ -392,7 +375,7 @@ func TestReconcile_ConfigIgnoredWhenReproduced(t *testing.T) {
 
 	store := NewWarningStore()
 	store.AddWarning(w)
-	b := store.ReconcileWarningsWithState(&dbState, mustIgnoreList(t, string(testFindingCode)), nil)
+	b := store.ReconcileWarningsWithState(&dbState, mustIgnoreList(t, string(testFindingCode)))
 
 	assert.Empty(t, b.New)
 	assert.Equal(t, IgnoredWarnings{{Warning: w, Source: IgnoredInConfig}}, b.Ignored)
@@ -409,14 +392,14 @@ func TestReconcile_ConfigIgnoredCarriedOverComesBackOpen(t *testing.T) {
 	dbState.LastWarnings[prev.GetFullCode()] = mustState(t, prev)
 
 	// Ignored in the config: kept in last_warnings
-	b := NewWarningStore().ReconcileWarningsWithState(&dbState, mustIgnoreList(t, prev.GetFullCode()), nil)
+	b := NewWarningStore().ReconcileWarningsWithState(&dbState, mustIgnoreList(t, prev.GetFullCode()))
 	assert.Equal(t, map[string]IgnoreSource{prev.GetFullCode(): IgnoredInConfig}, ignoredSources(b.Ignored))
 	assert.Empty(t, b.Open)
 	require.Contains(t, dbState.LastWarnings, prev.GetFullCode())
 
 	// Entry removed: open again
 	store := NewWarningStore()
-	b = store.ReconcileWarningsWithState(&dbState, nil, nil)
+	b = store.ReconcileWarningsWithState(&dbState, nil)
 	assert.Equal(t, []string{prev.GetFullCode()}, fullCodes(b.Open))
 	assert.Empty(t, b.Ignored)
 	assert.Len(t, store.GetWarningsRaw(), 1)
@@ -429,7 +412,7 @@ func TestReconcile_ConfigIgnoredIdempotentGoneIsFixed(t *testing.T) {
 	dbState := config.NewDatabaseState()
 	dbState.LastWarnings[prev.GetFullCode()] = mustState(t, prev)
 
-	b := NewWarningStore().ReconcileWarningsWithState(&dbState, mustIgnoreList(t, string(CodeStateFileFailedToRead)), nil)
+	b := NewWarningStore().ReconcileWarningsWithState(&dbState, mustIgnoreList(t, string(CodeStateFileFailedToRead)))
 
 	assert.Equal(t, []string{prev.GetFullCode()}, fullCodes(b.Fixed), "only an ignore on the PR keeps a gone idempotent warning out of fixed")
 	assert.Empty(t, b.Ignored)
@@ -445,7 +428,7 @@ func TestReconcile_IgnoredOnPRAndInConfigListedOnce(t *testing.T) {
 
 	store := NewWarningStore()
 	store.AddWarning(w)
-	b := store.ReconcileWarningsWithState(&dbState, mustIgnoreList(t, string(testFindingCode)), nil)
+	b := store.ReconcileWarningsWithState(&dbState, mustIgnoreList(t, string(testFindingCode)))
 
 	assert.Equal(t, IgnoredWarnings{{Warning: w, Source: IgnoredInConfig}}, b.Ignored)
 	assert.Contains(t, dbState.IgnoredLastWarnings, w.GetFullCode(), "the ignore on the PR decides the state: parked")
@@ -461,7 +444,7 @@ func TestReconcile_UnignoredOnPRStillIgnoredInConfig(t *testing.T) {
 	dbState.IgnoredLastWarnings[prev.GetFullCode()] = mustState(t, prev)
 
 	store := NewWarningStore()
-	b := store.ReconcileWarningsWithState(&dbState, mustIgnoreList(t, prev.GetFullCode()), nil)
+	b := store.ReconcileWarningsWithState(&dbState, mustIgnoreList(t, prev.GetFullCode()))
 
 	assert.Equal(t, map[string]IgnoreSource{prev.GetFullCode(): IgnoredInConfig}, ignoredSources(b.Ignored))
 	assert.Empty(t, store.GetWarningsRaw())
@@ -478,7 +461,7 @@ func TestReconcileFailedRun_IdempotentNotReproducedStaysOpen(t *testing.T) {
 	dbState.LastWarnings[prev.GetFullCode()] = mustState(t, prev)
 
 	store := NewWarningStore()
-	b := store.ReconcileFailedRun(&dbState, nil, nil)
+	b := store.ReconcileFailedRun(&dbState, nil)
 
 	assert.Empty(t, b.Fixed)
 	assert.Equal(t, []string{prev.GetFullCode()}, fullCodes(b.Open))
@@ -504,7 +487,7 @@ func TestReconcileFailedRun_BucketsWithoutTouchingState(t *testing.T) {
 
 	store := NewWarningStore()
 	store.AddWarnings([]Warning{added, configIgnored})
-	b := store.ReconcileFailedRun(&dbState, mustIgnoreList(t, configIgnored.GetFullCode()), nil)
+	b := store.ReconcileFailedRun(&dbState, mustIgnoreList(t, configIgnored.GetFullCode()))
 
 	assert.Equal(t, []string{added.GetFullCode()}, fullCodes(b.New))
 	assert.ElementsMatch(t, []string{idempotent.GetFullCode(), unparked.GetFullCode()}, fullCodes(b.Open))
@@ -564,7 +547,7 @@ func TestExplainRegressionWarnings_PayloadWithoutLink(t *testing.T) {
 		t.Run(tc.fullCode, func(t *testing.T) {
 			t.Parallel()
 
-			got := rebuildWarning(tc.fullCode, json.RawMessage(tc.payload), nil)
+			got := rebuildWarning(tc.fullCode, json.RawMessage(tc.payload))
 			require.NotNil(t, got)
 			assert.Equal(t, tc.fullCode, got.GetFullCode())
 			source, query := got.(ExplainLinked).GetExplainQuery()
