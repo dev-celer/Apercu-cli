@@ -12,7 +12,7 @@
 {{- end}}
 {{- with .New}}
 
-### 🆕 New in this run · {{len .}}
+### 🆕 New in this run · {{$.Counts.New}}
 
 <sub>Tick a box to ignore that warning from the next run on, untick it to stop ignoring it.</sub>
 {{range .}}
@@ -21,17 +21,17 @@
 {{- end}}
 {{- with .Open}}
 
-### ⏳ Still open · {{len .}}
+### ⏳ Still open · {{$.Counts.Open}}
 {{range .}}
 {{.}}
 {{- end}}
 {{- end}}
 {{- with .Fixed}}
 
-### ✅ Fixed · {{len .}}
+### ✅ Fixed · {{$.Counts.Fixed}}
 
 <details>
-<summary>{{len .}} fixed since the last run</summary>
+<summary>{{$.Counts.Fixed}} fixed since the last run</summary>
 {{range .}}
 {{.}}
 {{- end}}
@@ -40,10 +40,10 @@
 {{- end}}
 {{- with .Ignored}}
 
-### 🙈 Ignored · {{len .}}
+### 🙈 Ignored · {{$.Counts.Ignored}}
 
 <details>
-<summary>{{len .}} ignored · untick a box, or remove the <code>apercu.yaml</code> entry, to stop ignoring a warning</summary>
+<summary>{{$.Counts.Ignored}} ignored · untick a box, or remove the <code>apercu.yaml</code> entry, to stop ignoring a warning</summary>
 {{range .}}
 {{.}}
 {{- end}}

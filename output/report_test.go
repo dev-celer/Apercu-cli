@@ -315,7 +315,7 @@ func TestWithCaps(t *testing.T) {
 	assert.Equal(t, "1\n2\n3\n4", got.withCaps(reportCaps{LogLines: 10}).Logs[0].Text, "caps apply to the full parts again")
 }
 
-func TestItemLine(t *testing.T) {
+func TestItemParts_Markdown(t *testing.T) {
 	t.Parallel()
 	analysis, reported := reportAnalysis()
 	numbers := statementNumbers(analysis)
@@ -327,7 +327,7 @@ func TestItemLine(t *testing.T) {
 	o := NewPreviewOutput()
 	o.buckets.Carried = map[string]bool{carried.GetFullCode(): true}
 	line := func(w warning.Warning, kind itemKind) string {
-		return o.itemLine(item{w: w, kind: kind, numbers: numbers[w.GetFullCode()]}, analysis)
+		return o.itemParts(item{w: w, kind: kind, numbers: numbers[w.GetFullCode()]}, analysis).markdown([]string{w.GetFullCode()})
 	}
 
 	assert.Equal(t, "- [ ] 🔴 **High** · `V-08.public.orders` · #3 `UPDATE orders SET status = 'paid'`<br>"+findingTexts["V-08"][0]+
@@ -345,6 +345,39 @@ func TestItemLine(t *testing.T) {
 	config := line(carried, itemIgnoredInConfig)
 	assert.True(t, strings.HasPrefix(config, "- 🔴 **High** · `V-01.public.payments` · ignored in apercu.yaml · `CREATE"), config)
 	assert.NotContains(t, config, "apercu:w", "a config ignore has no checkbox and no marker")
+}
+
+func TestGroupItems(t *testing.T) {
+	t.Parallel()
+	analysis, reported := reportAnalysis()
+	numbers := statementNumbers(analysis)
+	byCode := reportedByCode(reported)
+	o := NewPreviewOutput()
+	group := func(kind itemKind, fullCodes ...string) []string {
+		items := make([]item, 0, len(fullCodes))
+		for _, code := range fullCodes {
+			items = append(items, item{w: byCode[code], kind: kind, numbers: numbers[code]})
+		}
+		return o.groupItems(items, analysis)
+	}
+
+	// The two warnings of one DROP INDEX finding read the same: one item, a checkbox and marker per full code
+	drop := []string{"R-IX-DROP.public.invoices", "R-IX-DROP.public.invoices_status_idx"}
+	got := group(itemNew, drop...)
+	require.Len(t, got, 1)
+	assert.Equal(t, "- 🔵 **Low** · `R-IX-DROP` · #11 `DROP INDEX invoices_status_idx`<br>"+findingTexts["R-IX-DROP"][0]+"<br>💡 *"+findingTexts["R-IX-DROP"][1]+"*\n"+
+		"  - [ ] `R-IX-DROP.public.invoices` <!-- apercu:w=R-IX-DROP.public.invoices -->\n"+
+		"  - [ ] `R-IX-DROP.public.invoices_status_idx` <!-- apercu:w=R-IX-DROP.public.invoices_status_idx -->", got[0])
+
+	ignored := group(itemIgnoredOnPR, drop...)[0]
+	assert.Contains(t, ignored, "\n  - [x] `R-IX-DROP.public.invoices` <!--", "the boxes are ticked, not the item")
+	assert.True(t, strings.HasPrefix(ignored, "- 🔵 **Low** · `R-IX-DROP`"), ignored)
+	config := group(itemIgnoredInConfig, drop...)[0]
+	assert.Contains(t, config, "\n  - `R-IX-DROP.public.invoices`\n")
+	assert.NotContains(t, config, "apercu:w", "a config ignore has no checkbox and no marker")
+
+	// V-01 on invoices was also raised by statement 11, so its link differs from the one on customers
+	assert.Len(t, group(itemNew, "V-01.public.customers", "V-01.public.invoices"), 2)
 }
 
 func TestCompareItems(t *testing.T) {

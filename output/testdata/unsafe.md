@@ -18,8 +18,9 @@
 - [ ] 🟠 **Medium** · `R-AT-ADDFK.public.invoices` · #10 `ALTER TABLE invoices ADD CONSTRAINT fk FOREIGN KEY (custome…`<br>every existing row is read and matched against the referenced table<br>💡 *Add it `NOT VALID`, then `VALIDATE CONSTRAINT` in a later transaction* <!-- apercu:w=R-AT-ADDFK.public.invoices -->
 - [ ] 🟠 **Medium** · `EXPL_QUERY_BRICKED.queries_exports.sql.243bb78c` · query plan `SELECT id, legacy_ref FROM invoices WHERE created_at > now(…`<br>Query fails after the migration: column "legacy_ref" does not exist <!-- apercu:w=EXPL_QUERY_BRICKED.queries_exports.sql.243bb78c -->
 - [ ] 🟠 **Medium** · `EXPL_QUERY_PLAN_SCAN_REGR.invoices` · query plan `SELECT count(*) FROM invoices WHERE customer_id = $1 AND st…`<br>Plan scan regression on invoices: Index Only Scan -> Seq Scan <!-- apercu:w=EXPL_QUERY_PLAN_SCAN_REGR.invoices -->
-- [ ] 🔵 **Low** · `R-IX-DROP.public.invoices` · #11 `DROP INDEX invoices_status_idx`<br>the index and the table behind it are both held at ACCESS EXCLUSIVE<br>💡 *Use the `CONCURRENTLY` form, outside a transaction* <!-- apercu:w=R-IX-DROP.public.invoices -->
-- [ ] 🔵 **Low** · `R-IX-DROP.public.invoices_status_idx` · #11 `DROP INDEX invoices_status_idx`<br>the index and the table behind it are both held at ACCESS EXCLUSIVE<br>💡 *Use the `CONCURRENTLY` form, outside a transaction* <!-- apercu:w=R-IX-DROP.public.invoices_status_idx -->
+- 🔵 **Low** · `R-IX-DROP` · #11 `DROP INDEX invoices_status_idx`<br>the index and the table behind it are both held at ACCESS EXCLUSIVE<br>💡 *Use the `CONCURRENTLY` form, outside a transaction*
+  - [ ] `R-IX-DROP.public.invoices` <!-- apercu:w=R-IX-DROP.public.invoices -->
+  - [ ] `R-IX-DROP.public.invoices_status_idx` <!-- apercu:w=R-IX-DROP.public.invoices_status_idx -->
 
 ### ⏳ Still open · 3
 

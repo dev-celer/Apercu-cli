@@ -63,8 +63,9 @@ type report struct {
 	Badge            string
 	ImprovementBadge string
 	Description      []string
-	// Warning items, one markdown line each
+	// Warning items, one markdown item each with its sub-items; Counts are the bucket sizes, one per full code
 	New, Open, Fixed, Ignored []string
+	Counts                    WarningCounts
 	Impact                    []impactCells
 	// AnalysisSummary is empty when no statement has a Full analysis row
 	AnalysisSummary   string
@@ -156,9 +157,11 @@ func newReport(o *PreviewOutput) report {
 	}
 	migrationLog := o.migrationLog()
 
+	counts := o.warningCounts()
 	r := report{
 		Badge:       decisionBadge(o.Decision),
-		Description: o.description(o.warningCounts(), migrationLog != ""),
+		Description: o.description(counts, migrationLog != ""),
+		Counts:      counts,
 	}
 	if o.ImprovementAvailable {
 		r.ImprovementBadge = badge("Improvement available", "0969da")
@@ -404,14 +407,7 @@ func (o *PreviewOutput) warningItems(analysis *pgcontract.MigrationAnalysis) (fr
 		}
 		return items
 	}
-	lines := func(items []item) []string {
-		slices.SortStableFunc(items, compareItems)
-		out := make([]string, 0, len(items))
-		for _, it := range items {
-			out = append(out, o.itemLine(it, analysis))
-		}
-		return out
-	}
+	list := func(items []item) []string { return o.groupItems(items, analysis) }
 
 	b := o.buckets
 	ignoredItems := make([]item, 0, len(b.Ignored))
@@ -422,7 +418,27 @@ func (o *PreviewOutput) warningItems(analysis *pgcontract.MigrationAnalysis) (fr
 		}
 		ignoredItems = append(ignoredItems, itemOf(iw.Warning, kind))
 	}
-	return lines(itemsOf(b.New, itemNew)), lines(itemsOf(b.Open, itemOpen)), lines(itemsOf(b.Fixed, itemFixed)), lines(ignoredItems)
+	return list(itemsOf(b.New, itemNew)), list(itemsOf(b.Open, itemOpen)), list(itemsOf(b.Fixed, itemFixed)), list(ignoredItems)
+}
+
+// groupItems sorts the items, then writes one item per group of those that read the same but for their full code,
+// placed at its first item.
+func (o *PreviewOutput) groupItems(items []item, analysis *pgcontract.MigrationAnalysis) []string {
+	slices.SortStableFunc(items, compareItems)
+	var order []itemParts
+	fullCodes := map[itemParts][]string{}
+	for _, it := range items {
+		p := o.itemParts(it, analysis)
+		if _, ok := fullCodes[p]; !ok {
+			order = append(order, p)
+		}
+		fullCodes[p] = append(fullCodes[p], it.w.GetFullCode())
+	}
+	out := make([]string, 0, len(order))
+	for _, p := range order {
+		out = append(out, p.markdown(fullCodes[p]))
+	}
+	return out
 }
 
 // compareItems orders items by level, highest first, then first statement, those without one last, then full code.
@@ -442,25 +458,22 @@ func (it item) firstStatement() int {
 	return it.numbers[0]
 }
 
-// itemLine writes a warning item on one source line, its parts separated by <br>: checkbox, level, full code, tag and
-// link, then the message, the recommendation and the marker the GitHub Action reads the checkbox by.
-func (o *PreviewOutput) itemLine(it item, analysis *pgcontract.MigrationAnalysis) string {
-	code := it.w.GetFullCode()
-	var b strings.Builder
-	b.WriteString("- ")
-	switch it.kind {
-	case itemIgnoredOnPR:
-		b.WriteString("[x] ")
-	case itemIgnoredInConfig:
-	default:
-		b.WriteString("[ ] ")
-	}
-	b.WriteString(levelLabel(it.w.GetLevel()) + " · " + codeSpan(code))
+// itemParts is everything a warning item shows but its full code. Warnings of a list with equal parts share an item.
+type itemParts struct {
+	kind  itemKind
+	code  warning.Code
+	level warning.Level
+	// rest is what follows the code: tag, link, message and recommendation, each led by its separator
+	rest string
+}
+
+func (o *PreviewOutput) itemParts(it item, analysis *pgcontract.MigrationAnalysis) itemParts {
+	p := itemParts{kind: it.kind, code: it.w.GetCode(), level: it.w.GetLevel()}
 	if tag := o.itemTag(it); tag != "" {
-		b.WriteString(" · " + tag)
+		p.rest += " · " + tag
 	}
 	if link := itemLink(it, analysis); link != "" {
-		b.WriteString(" · " + link)
+		p.rest += " · " + link
 	}
 
 	message := inlineText(it.w.GetText())
@@ -468,16 +481,48 @@ func (o *PreviewOutput) itemLine(it item, analysis *pgcontract.MigrationAnalysis
 	if struck && message != "" {
 		message = "~~" + message + "~~"
 	}
-	b.WriteString("<br>" + message)
+	p.rest += "<br>" + message
 	if r, ok := it.w.(warning.Recommended); ok && !struck {
 		if rec := oneLine(r.GetRecommendation()); rec != "" {
-			b.WriteString("<br>💡 *" + rec + "*")
+			p.rest += "<br>💡 *" + rec + "*"
 		}
 	}
-	if it.kind != itemIgnoredInConfig {
-		b.WriteString(" <!-- apercu:w=" + code + " -->")
+	return p
+}
+
+// markdown writes the item on one source line, its parts separated by <br>: checkbox, level, full code, tag and link,
+// then the message, the recommendation and the marker the GitHub Action reads the checkbox by. With several full
+// codes, that line shows the bare code, and the checkbox and marker move to a sub-item line per full code.
+func (p itemParts) markdown(fullCodes []string) string {
+	head := func(code string) string { return levelLabel(p.level) + " · " + codeSpan(code) + p.rest }
+	if len(fullCodes) == 1 {
+		return "- " + p.checkbox() + head(fullCodes[0]) + p.marker(fullCodes[0])
+	}
+	var b strings.Builder
+	b.WriteString("- " + head(string(p.code)))
+	for _, fullCode := range fullCodes {
+		b.WriteString("\n  - " + p.checkbox() + codeSpan(fullCode) + p.marker(fullCode))
 	}
 	return b.String()
+}
+
+// checkbox is ticked exactly when the warning is ignored on the PR, and left out when it is ignored in the config.
+func (p itemParts) checkbox() string {
+	switch p.kind {
+	case itemIgnoredOnPR:
+		return "[x] "
+	case itemIgnoredInConfig:
+		return ""
+	}
+	return "[ ] "
+}
+
+// marker is the comment the GitHub Action reads a checkbox by, empty for a warning ignored in the config.
+func (p itemParts) marker(fullCode string) string {
+	if p.kind == itemIgnoredInConfig {
+		return ""
+	}
+	return " <!-- apercu:w=" + fullCode + " -->"
 }
 
 // itemTag says where the item comes from when its list doesn't: fixed, ignored in the config, carried over from an
