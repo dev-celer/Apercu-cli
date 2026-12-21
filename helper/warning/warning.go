@@ -125,16 +125,6 @@ func (s *WarningStore) AddWarningAndPrint(w Warning) {
 	s.AddWarning(w)
 }
 
-func (s *WarningStore) AddWarningsAndPrint(w []Warning) {
-	for _, w := range w {
-		s.AddWarningAndPrint(w)
-	}
-}
-
-func (s *WarningStore) GetWarningsRaw() []Warning {
-	return s.Warnings
-}
-
 func (s *WarningStore) GetWarnings() []Warning {
 	return s.Warnings
 }

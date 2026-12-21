@@ -3,7 +3,6 @@ package pgcontract
 import (
 	"fmt"
 	"strconv"
-	"strings"
 )
 
 // Version is a PostgreSQL major version. The parser targets 15 through 18.
@@ -74,17 +73,6 @@ func (r VersionRange) Contains(v Version) bool {
 	return true
 }
 
-// ContainsRange whether the whole range of other can be contained in the range r.
-func (r VersionRange) ContainsRange(other VersionRange) bool {
-	if r.Min != VersionUnknown && (other.Min == VersionUnknown || other.Min < r.Min) {
-		return false
-	}
-	if r.Max != VersionUnknown && (other.Max == VersionUnknown || other.Max > r.Max) {
-		return false
-	}
-	return true
-}
-
 func (r VersionRange) IsUnbounded() bool {
 	return r.Min == VersionUnknown && r.Max == VersionUnknown
 }
@@ -106,17 +94,6 @@ func (r VersionRange) Intersect(other VersionRange) VersionRange {
 	return out
 }
 
-// Overlaps reports whether the two ranges share at least one version.
-func (r VersionRange) Overlaps(other VersionRange) bool {
-	if r.Min != VersionUnknown && other.Max != VersionUnknown && r.Min > other.Max {
-		return false
-	}
-	if other.Min != VersionUnknown && r.Max != VersionUnknown && other.Min > r.Max {
-		return false
-	}
-	return true
-}
-
 func (r VersionRange) String() string {
 	switch {
 	case r.IsUnbounded():
@@ -130,42 +107,4 @@ func (r VersionRange) String() string {
 	default:
 		return fmt.Sprintf("%s-%s", r.Min, r.Max)
 	}
-}
-
-// ParseVersionRange reads back the String form: "any", "17", "15+", "<=17", "15-18".
-func ParseVersionRange(s string) (VersionRange, error) {
-	s = strings.TrimSpace(s)
-	parse := func(field string) (Version, error) {
-		n, err := strconv.Atoi(field)
-		if err != nil || n < 0 || n > 255 {
-			return VersionUnknown, fmt.Errorf("pgcontract: invalid version range %q", s)
-		}
-		return Version(n), nil
-	}
-
-	switch {
-	case s == "" || s == "any":
-		return AnyVersion, nil
-	case strings.HasSuffix(s, "+"):
-		low, err := parse(strings.TrimSuffix(s, "+"))
-		return AtLeast(low), err
-	case strings.HasPrefix(s, "<="):
-		high, err := parse(strings.TrimPrefix(s, "<="))
-		return AtMost(high), err
-	}
-
-	before, after, found := strings.Cut(s, "-")
-	if !found {
-		v, err := parse(s)
-		return Exactly(v), err
-	}
-	low, err := parse(before)
-	if err != nil {
-		return AnyVersion, err
-	}
-	high, err := parse(after)
-	if err != nil {
-		return AnyVersion, err
-	}
-	return Between(low, high), nil
 }

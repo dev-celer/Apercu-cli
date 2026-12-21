@@ -29,8 +29,7 @@ type Catalog struct {
 	types      typeIndex
 	names      nameIndex
 	settings   map[string]snapshot.Setting
-	tableStats map[helper.FullRelationName]snapshot.TableStat // Table usage statistics from the production database.
-	extensions map[string]snapshot.Extension                  // Installed extensions, from production when it was captured.
+	extensions map[string]snapshot.Extension // Installed extensions, from production when it was captured.
 }
 
 // CatalogOptions are the snapshots the lookups are built from. Only Pre is mandatory.
@@ -65,7 +64,6 @@ func NewCatalog(opts CatalogOptions) (*Catalog, error) {
 		byOID:        make(map[snapshot.OID]snapshot.Relation, len(opts.Pre.Relations)),
 		settings:     map[string]snapshot.Setting{},
 		extensions:   map[string]snapshot.Extension{},
-		tableStats:   map[helper.FullRelationName]snapshot.TableStat{},
 		previewSizes: make(map[snapshot.OID]int64, len(opts.Pre.Relations)),
 		previewRows:  make(map[snapshot.OID]int64, len(opts.Pre.Relations)),
 		prodUsages:   map[helper.FullRelationName]prodUsage{},
@@ -96,7 +94,6 @@ func NewCatalog(opts CatalogOptions) (*Catalog, error) {
 	if opts.Prod != nil {
 		for _, stat := range opts.Prod.TableStats {
 			name := helper.FullRelationName{Schema: stat.Namespace, Table: stat.Name}
-			c.tableStats[name] = stat
 			rawProdUsage[name] = usageOf(stat)
 		}
 	}
@@ -281,11 +278,6 @@ func (c *Catalog) Version() pgcontract.Version {
 	return c.prod.Header.Version
 }
 
-// PreviewVersion is the version the schema was read from.
-func (c *Catalog) PreviewVersion() pgcontract.Version {
-	return c.pre.Header.Version
-}
-
 // VersionRange is the span of versions the rules must hold across.
 func (c *Catalog) VersionRange() pgcontract.VersionRange {
 	if version := c.Version(); version != pgcontract.VersionUnknown {
@@ -337,15 +329,9 @@ func ParseSearchPath(value, user string) []string {
 	return schemas
 }
 
-// Heat is how busy a table is on production.
-func (c *Catalog) Heat(name helper.FullRelationName) (snapshot.TableStat, bool) {
-	stat, ok := c.tableStats[name]
-	return stat, ok
-}
-
 // HasProdActivity reports whether production activity can be relied on for severity grading.
 func (c *Catalog) HasProdActivity() bool {
-	return c.prod != nil && !c.prod.Header.FromReplica && len(c.tableStats) > 0
+	return c.prod != nil && !c.prod.Header.FromReplica && len(c.prod.TableStats) > 0
 }
 
 // Activity is how busy a relation is on production, averaged over the statistics window.

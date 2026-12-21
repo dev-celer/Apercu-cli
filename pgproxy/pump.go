@@ -75,14 +75,6 @@ func (s *connState) openCycle() {
 	s.cycle++
 }
 
-// head return the first element in the pending event queue.
-func (s *connState) head() *pendingEvent {
-	if len(s.pending) == 0 {
-		return nil
-	}
-	return s.pending[0]
-}
-
 // completing return the first event in the queue ready to be completed, meaning not suspended, and it's index in the queue.
 func (s *connState) completing() (*pendingEvent, int) {
 	for i, pending := range s.pending {

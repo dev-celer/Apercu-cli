@@ -1060,13 +1060,9 @@ func (s *State) appendSnapshotView(out []RelationKey, view RelationKey) []Relati
 
 func (s *State) Version() pgcontract.Version           { return s.catalog.Version() }
 func (s *State) VersionRange() pgcontract.VersionRange { return s.catalog.VersionRange() }
-func (s *State) PreviewVersion() pgcontract.Version    { return s.catalog.PreviewVersion() }
 func (s *State) SearchPath() []string                  { return s.catalog.SearchPath() }
 func (s *State) Setting(name string) (string, bool)    { return s.catalog.Setting(name) }
-func (s *State) Heat(name helper.FullRelationName) (snapshot.TableStat, bool) {
-	return s.catalog.Heat(name)
-}
-func (s *State) HasProdActivity() bool { return s.catalog.HasProdActivity() }
+func (s *State) HasProdActivity() bool                 { return s.catalog.HasProdActivity() }
 
 // Find is the current state of a qualified relation name, or an UnknownRelation without counting it as unresolved when
 // nothing holds it.

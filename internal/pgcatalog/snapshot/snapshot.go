@@ -139,10 +139,6 @@ type ExtStat struct {
 	RelID     OID    `json:"relid"` // The table the statistics are built on, the OID link to Relation
 }
 
-func (e ExtStat) RelationName() helper.FullRelationName {
-	return helper.FullRelationName{Schema: e.Namespace, Table: e.Name}
-}
-
 // Column is S-03.
 type Column struct {
 	RelID         OID    `json:"relid"` // Link to the table (Relation) the column appear in

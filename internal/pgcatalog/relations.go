@@ -304,12 +304,6 @@ func (c *Catalog) column(relID snapshot.OID, name string) (ColumnInfo, bool) {
 	return info, true
 }
 
-// Collation resolves a collation from it's OID.
-func (c *Catalog) Collation(oid snapshot.OID) (snapshot.Collation, bool) {
-	collation, ok := c.relations.collations[oid]
-	return collation, ok
-}
-
 // NotNullProof is why a column is known never to be null.
 type NotNullProof uint8
 

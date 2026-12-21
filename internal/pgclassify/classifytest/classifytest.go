@@ -315,5 +315,5 @@ func carriedOver(t *testing.T, code pgcontract.Code, warnings []warning.Warning)
 
 	store := warning.NewWarningStore()
 	store.ReconcileWarningsWithState(&dbState, nil)
-	return len(store.GetWarningsRaw())
+	return len(store.GetWarnings())
 }

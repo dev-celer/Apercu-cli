@@ -809,7 +809,6 @@ func TestVersionGating(t *testing.T) {
 	eachVersion(t, func(t *testing.T, catalog *State, version int) {
 		assert.EqualValues(t, version, catalog.Version())
 		assert.Equal(t, pgcontract.Exactly(pgcontract.Version(version)), catalog.VersionRange())
-		assert.EqualValues(t, version, catalog.PreviewVersion())
 	})
 }
 
@@ -821,7 +820,6 @@ func TestVersionRangeWithoutProduction(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, pgcontract.VersionUnknown, catalog.Version())
-	assert.EqualValues(t, 16, catalog.PreviewVersion())
 
 	open := pgcontract.Between(pgcontract.MinSupportedVersion, pgcontract.MaxSupportedVersion)
 	assert.Equal(t, open, catalog.VersionRange())
@@ -869,17 +867,6 @@ func TestParseSearchPath(t *testing.T) {
 func TestTableHeat(t *testing.T) {
 	eachVersion(t, func(t *testing.T, catalog *State, _ int) {
 		assert.True(t, catalog.HasProdActivity())
-
-		// Activity is keyed by name: the production relids come from another database, where
-		// the preview's OIDs mean nothing.
-		stat, ok := catalog.Heat(name("users"))
-		require.True(t, ok)
-		assert.Positive(t, stat.LiveTup)
-		assert.Positive(t, stat.TotalBytes, "production measures its own sizes, S-02 does not")
-		assert.GreaterOrEqual(t, stat.TotalBytes, stat.HeapBytes)
-
-		_, ok = catalog.Heat(name("nowhere"))
-		assert.False(t, ok)
 	})
 }
 
@@ -890,9 +877,7 @@ func TestTableHeatWithoutProduction(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.False(t, catalog.HasProdActivity())
-	_, ok := catalog.Heat(name("users"))
-	assert.False(t, ok)
-	_, ok = catalog.ProdActivity(name("users"))
+	_, ok := catalog.ProdActivity(name("users"))
 	assert.False(t, ok)
 }
 

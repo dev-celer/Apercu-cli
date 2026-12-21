@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"apercu-cli/helper/warning"
 	"apercu-cli/output"
 	"testing"
 
@@ -17,7 +16,6 @@ type mockSeedingHandler struct {
 func (h *mockSeedingHandler) Close() error                             { return nil }
 func (h *mockSeedingHandler) Apply()                                   {}
 func (h *mockSeedingHandler) GetOutput() *output.OutputDatabaseSeeding { return h.output }
-func (h *mockSeedingHandler) GetWarnings() []warning.Warning           { return make([]warning.Warning, 0) }
 
 func TestApplySeeding_NilHandler(t *testing.T) {
 	t.Parallel()

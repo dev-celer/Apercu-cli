@@ -324,11 +324,6 @@ func (e *ExplainQueryEngine) StoreMetricsToOutput(metrics *output.OutputDatabase
 	return nil
 }
 
-type QueryRunResult struct {
-	MedianFullResult *metricshelper.ExplainResult
-	ExecutionTimes   []float64
-}
-
 // explainRun explains the query on the preview, keeping the plan or the failure.
 func (e *ExplainQueryEngine) explainRun(query string) *output.OutputDatabaseMigrationExplainQueryRun {
 	res, err := e.explainQuery(query)

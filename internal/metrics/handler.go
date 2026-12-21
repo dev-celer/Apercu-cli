@@ -20,7 +20,7 @@ type MetricsHandler struct {
 	previewDb *sql.DB
 }
 
-func NewMetricsHandler(prodDbUrl, previewDbUrl string, dbConfig *config.Database, fullConfig *config.Config, store *warning.WarningStore) (*MetricsHandler, error) {
+func NewMetricsHandler(prodDbUrl, previewDbUrl string, dbConfig *config.Database, store *warning.WarningStore) (*MetricsHandler, error) {
 	prodDb, err := sql.Open("postgres", prodDbUrl)
 	if err != nil {
 		return nil, errors.New(fmt.Sprintf("Failed to connect to prod database: %v", err))
@@ -39,7 +39,7 @@ func NewMetricsHandler(prodDbUrl, previewDbUrl string, dbConfig *config.Database
 		_ = prodDb.Close()
 		return nil, errors.New(fmt.Sprintf("Failed to connect to preview database: %v", err))
 	}
-	enginesObj, err := initializeEngines(prodDb, previewDb, prodMetrics, dbConfig, fullConfig, store)
+	enginesObj, err := initializeEngines(prodDb, previewDb, prodMetrics, dbConfig, store)
 	if err != nil {
 		_ = prodDb.Close()
 		_ = previewDb.Close()
@@ -61,7 +61,7 @@ func (h *MetricsHandler) Close() {
 
 // initializeEngines is used to call all constructor for every metrics engines
 // any new metrics engines should be added to this function
-func initializeEngines(prodDb, previewDb *sql.DB, prodStats metricshelper.DatabaseMetrics, dbConfig *config.Database, fullConfig *config.Config, warningStore *warning.WarningStore) ([]engines.MetricEngine, error) {
+func initializeEngines(prodDb, previewDb *sql.DB, prodStats metricshelper.DatabaseMetrics, dbConfig *config.Database, warningStore *warning.WarningStore) ([]engines.MetricEngine, error) {
 	enginesList := make([]engines.MetricEngine, 0)
 
 	classifierEngine, err := engines.NewClassifierEngine(prodDb, previewDb, dbConfig, warningStore)

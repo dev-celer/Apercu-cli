@@ -42,8 +42,6 @@ func (w *mockedWarning) GetStateValues() (json.RawMessage, error) { return json.
 
 func (w *mockedWarning) GetQuery() *helper.QueryWithAffectedTables { return nil }
 
-func (w *mockedWarning) PrintWarning() {}
-
 func TestSetWarningBuckets_JSON(t *testing.T) {
 	t.Parallel()
 

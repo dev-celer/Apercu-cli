@@ -177,7 +177,7 @@ func TestReconcile_FindingIgnoredPerRelation(t *testing.T) {
 	b := store.ReconcileWarningsWithState(&dbState, nil)
 	assert.Equal(t, Warnings{users}, b.New, "users is new")
 	assert.Equal(t, IgnoredWarnings{{Warning: orders, Source: IgnoredOnPR}}, b.Ignored, "orders was reported last run and is now ignored")
-	assert.Equal(t, []Warning{users}, store.GetWarningsRaw(), "only orders is filtered out")
+	assert.Equal(t, []Warning{users}, store.GetWarnings(), "only orders is filtered out")
 	_, ok := dbState.LastWarnings[users.GetFullCode()]
 	assert.True(t, ok, "ignoring orders must not affect users")
 	_, ok = dbState.LastWarnings[orders.GetFullCode()]

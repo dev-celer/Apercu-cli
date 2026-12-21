@@ -11,7 +11,6 @@ import (
 
 const (
 	as   = pgcontract.LockAccessShare
-	none = pgcontract.LockNone
 	conc = pgcontract.OpKindConcurrent
 	noop = pgcontract.OpKindNone
 )

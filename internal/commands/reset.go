@@ -78,7 +78,7 @@ func reset(cmd *cobra.Command, args []string) error {
 	}
 
 	// Initialize metrics handler
-	metricHandler, err = metrics.NewMetricsHandler(prodConn.Url, previewConn.Url, &dbConfig, &configFile, previewOutput.Warnings)
+	metricHandler, err = metrics.NewMetricsHandler(prodConn.Url, previewConn.Url, &dbConfig, previewOutput.Warnings)
 	if err != nil {
 		return fail(output.StepMetricsSetup, err)
 	}
