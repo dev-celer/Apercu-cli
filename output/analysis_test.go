@@ -249,6 +249,7 @@ func TestImpactRows(t *testing.T) {
 	metrics := NewOutputDatabaseMetrics()
 	metrics.Analysis = analysis
 	metrics.Grading = &thresholds
+	metrics.Prod.StatsWindowSeconds = weekSeconds
 	metrics.Prod.TablesMetrics = map[helper.FullRelationName]metricshelper.TableMetrics{
 		// Reads blocked: the busier of the scan and write rates
 		ordersRelation.Name:   {RowCount: 48_200_000, TableSize: 31 << 30, ScanPerSecond: new(500.0), WritesPerSecond: new(20.0)},
@@ -275,10 +276,10 @@ func TestImpactRows(t *testing.T) {
 	}
 
 	assert.Equal(t, []row{
-		{"public.customers", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficCold, Known: true}, []string{"writes in #10"}},
-		{"public.invoices", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficWarm, Known: true}, []string{"reads + writes in #11", "writes in #10"}},
-		{"public.orders", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficHot, Known: true}, []string{"reads + writes in #2–6", "writes in #9"}},
-		{"public.payments", 0, ImpactTraffic{Traffic: pgcontract.TrafficHot, Known: true, Pinned: true}, []string{"reads + writes in #14–15"}},
+		{"public.customers", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficCold, Known: true, Measured: true}, []string{"writes in #10"}},
+		{"public.invoices", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficWarm, Known: true, Measured: true}, []string{"reads + writes in #11", "writes in #10"}},
+		{"public.orders", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficHot, Known: true, Measured: true}, []string{"reads + writes in #2–6", "writes in #9"}},
+		{"public.payments", 0, ImpactTraffic{Traffic: pgcontract.TrafficHot, Known: true, Pinned: true, Measured: true}, []string{"reads + writes in #14–15"}},
 		{"public.users", 0, ImpactTraffic{}, []string{"reads + writes in #13"}},
 	}, rows, "created relations and indexes are left out, the ignored warning on users doesn't count")
 
@@ -298,6 +299,32 @@ func TestImpactRows_DefaultThresholds(t *testing.T) {
 
 	require.Len(t, got, 5)
 	assert.Equal(t, ImpactTraffic{}, got[3].Traffic, "no pin and no production: unknown")
+}
+
+func TestImpactRows_ShortStatsWindow(t *testing.T) {
+	t.Parallel()
+	analysis, reported := reportAnalysis()
+	thresholds := grade.Default()
+	thresholds.Relations = map[helper.FullRelationName]grade.Pin{paymentsRelation.Name: {Traffic: new(pgcontract.TrafficHot)}}
+
+	metrics := NewOutputDatabaseMetrics()
+	metrics.Analysis = analysis
+	metrics.Grading = &thresholds
+	// A compute that woke up five minutes ago
+	metrics.Prod.StatsWindowSeconds = 300
+	metrics.Prod.TablesMetrics = map[helper.FullRelationName]metricshelper.TableMetrics{
+		ordersRelation.Name:   {RowCount: 48_200_000, ScanPerSecond: new(500.0), WritesPerSecond: new(20.0)},
+		paymentsRelation.Name: {ScanPerSecond: new(0.0), WritesPerSecond: new(0.0)},
+	}
+	got := impactRows(metrics, statementExposures(analysis), reported)
+
+	require.Len(t, got, 5)
+	assert.Equal(t, "public.orders", got[2].Relation.String())
+	assert.Equal(t, ImpactTraffic{}, got[2].Traffic, "rates over five minutes are not trusted")
+	require.NotNil(t, got[2].Prod, "the size still is")
+	assert.Equal(t, "public.payments", got[3].Relation.String())
+	assert.Equal(t, ImpactTraffic{Traffic: pgcontract.TrafficHot, Known: true, Pinned: true}, got[3].Traffic, "a pin still holds")
+	assert.Equal(t, "🔥 Hot (pinned)", trafficCell(got[3]), "without the untrusted rates")
 }
 
 func TestCompressRanges(t *testing.T) {

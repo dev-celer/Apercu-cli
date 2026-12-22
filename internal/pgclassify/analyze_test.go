@@ -2,6 +2,7 @@ package pgclassify_test
 
 import (
 	"testing"
+	"time"
 
 	"apercu-cli/helper"
 	"apercu-cli/internal/pgcatalog"
@@ -260,6 +261,26 @@ func TestLevelGradingFallsBackPerDataPoint(t *testing.T) {
 	finding := classifytest.FindingOf(t, graded(t, windowless, "ALTER TABLE users ADD CONSTRAINT positive CHECK (id > 0)"), "R-AT-ADDCHECK")
 	assert.Equal(t, pgcontract.LevelMedium, finding.Level)
 	assert.Equal(t, pgcontract.GradingSourceDefault, finding.GradingSource)
+}
+
+func TestLevelGradingShortStatsWindow(t *testing.T) {
+	t.Parallel()
+
+	// A compute that woke up a minute ago: Large measured on production, the Hot users traffic not trusted, Warm by default.
+	woken := classifytest.ProdCatalog(t, func(prod *snapshot.Snapshot) {
+		largeHotUsers(t)(prod)
+		prod.Header.StatsWindowSeconds = 60
+	})
+	const sql = "ALTER TABLE users ADD CONSTRAINT positive CHECK (id > 0)"
+	finding := classifytest.FindingOf(t, graded(t, woken, sql), "R-AT-ADDCHECK")
+	assert.Equal(t, pgcontract.LevelMedium, finding.Level)
+	assert.Equal(t, pgcontract.GradingSourceDefault, finding.GradingSource)
+
+	thresholds := grade.Default()
+	thresholds.MinStatsWindow = time.Minute
+	finding = classifytest.FindingOf(t, gradedWith(t, woken, thresholds, sql), "R-AT-ADDCHECK")
+	assert.Equal(t, pgcontract.LevelHigh, finding.Level, "a minimum the window reaches trusts it")
+	assert.Equal(t, pgcontract.GradingSourceProd, finding.GradingSource)
 }
 
 func TestLevelGradingUnknownRelation(t *testing.T) {

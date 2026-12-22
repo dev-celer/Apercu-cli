@@ -184,8 +184,8 @@ func targetWorkload(info pgcatalog.RelationInfo, op pgcontract.OpKind, threshold
 }
 
 // targetTraffic is how busy the relation is for the activity the lock blocks. It is pinned, measured on production, or
-// the default when production lacks the activity. Relations created by the migration, and locks blocking neither reads
-// nor writes, are cold.
+// the default when production lacks the activity or measured it over too short a window. Relations created by the
+// migration, and locks blocking neither reads nor writes, are cold.
 func targetTraffic(state *pgcatalog.State, info pgcatalog.RelationInfo, lock pgcontract.Lock, thresholds grade.Thresholds) (pgcontract.Traffic, pgcontract.GradingSource) {
 	pin := thresholds.Pin(pinName(info))
 	switch {
@@ -195,7 +195,7 @@ func targetTraffic(state *pgcatalog.State, info pgcatalog.RelationInfo, lock pgc
 		return pgcontract.TrafficCold, pgcontract.GradingSourceProd
 	}
 	activity, ok := state.ProdActivity(info.Name)
-	if !ok {
+	if !ok || !thresholds.TrustsWindow(activity.WindowSeconds) {
 		return thresholds.Defaults.Traffic, pgcontract.GradingSourceDefault
 	}
 	return thresholds.Traffic(activity.ReadsPerSecond, activity.WritesPerSecond, lock.IsReadBlocking(), lock.IsWriteBlocking()), pgcontract.GradingSourceProd

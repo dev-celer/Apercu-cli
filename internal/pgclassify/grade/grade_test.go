@@ -2,6 +2,7 @@ package grade
 
 import (
 	"testing"
+	"time"
 
 	"apercu-cli/internal/pgcontract"
 
@@ -42,6 +43,22 @@ func TestThresholdsTraffic(t *testing.T) {
 	assert.Equal(t, pgcontract.TrafficCold, thresholds.Traffic(500, 500, false, false), "a lock blocking neither")
 	assert.Equal(t, pgcontract.TrafficWarm, thresholds.Traffic(500, 5, false, true), "writes blocked only: the write rate")
 	assert.Equal(t, pgcontract.TrafficHot, thresholds.Traffic(500, 5, true, true), "reads blocked too: the busier rate")
+}
+
+func TestThresholdsTrustsWindow(t *testing.T) {
+	t.Parallel()
+
+	thresholds := Default()
+	assert.False(t, thresholds.TrustsWindow(0), "no window")
+	assert.False(t, thresholds.TrustsWindow(59*60), "under an hour by default")
+	assert.True(t, thresholds.TrustsWindow(60*60))
+
+	thresholds.MinStatsWindow = 0
+	assert.True(t, thresholds.TrustsWindow(1), "no minimum trusts any window")
+	assert.False(t, thresholds.TrustsWindow(0), "but still needs one")
+
+	thresholds.MinStatsWindow = 24 * time.Hour
+	assert.False(t, thresholds.TrustsWindow(60*60))
 }
 
 func TestMeasureOf(t *testing.T) {

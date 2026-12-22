@@ -2,6 +2,7 @@ package config
 
 import (
 	"testing"
+	"time"
 
 	"apercu-cli/helper"
 	"apercu-cli/internal/pgclassify/grade"
@@ -25,6 +26,7 @@ func TestGradingThresholds(t *testing.T) {
 	assert.Equal(t, grade.Bounds{Small: 512 * grade.MiB, Large: 20 * grade.GiB}, thresholds.Bytes)
 	assert.Equal(t, defaults.Reads, thresholds.Reads)
 	assert.Equal(t, grade.Rates{Warm: 0.5, Hot: 50}, thresholds.Writes)
+	assert.Equal(t, 30*time.Minute, thresholds.MinStatsWindow)
 
 	hot, cold, small := pgcontract.TrafficHot, pgcontract.TrafficCold, pgcontract.WorkloadSmall
 	assert.Equal(t, map[helper.FullRelationName]grade.Pin{
@@ -52,6 +54,8 @@ func TestGradingThresholds_Invalid(t *testing.T) {
 		"small above large":   "workload: { rows: { small: 20000000 } }",
 		"zero small":          "workload: { bytes: { small: 0 } }",
 		"warm above hot":      "traffic: { reads_per_second: { warm: 200 } }",
+		"negative min window": "traffic: { min_window: -1h }",
+		"unitless min window": "traffic: { min_window: 3600 }",
 		"unqualified pin":     "relations: { events: { traffic: hot } }",
 		"unknown traffic pin": "relations: { public.events: { traffic: lukewarm } }",
 		"unknown size unit":   "workload: { bytes: { small: 10GB } }",

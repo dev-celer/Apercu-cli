@@ -318,9 +318,11 @@ type ImpactRow struct {
 // ImpactTraffic is how busy the relation is for what the run blocks on it, on the thresholds the levels are graded on.
 type ImpactTraffic struct {
 	Traffic pgcontract.Traffic
-	// Known is false when production has no rates for the relation and no pin forces one
+	// Known is false when production has no trusted rates for the relation and no pin forces one
 	Known  bool
 	Pinned bool
+	// Measured is true when production's rates for the relation are trusted, pinned or not
+	Measured bool
 }
 
 // BlockedStatements is the 1-based statements blocking the same traffic on a relation.
@@ -384,7 +386,7 @@ func impactRows(metrics *OutputDatabaseMetrics, exposures []map[helper.FullRelat
 			}
 		}
 		_, readsBlocked := b.by[BlockedReadsWrites]
-		row.Traffic = impactTraffic(thresholds, name, row.Prod, readsBlocked)
+		row.Traffic = impactTraffic(thresholds, name, row.Prod, metrics.Prod.StatsWindowSeconds, readsBlocked)
 		out = append(out, row)
 	}
 	slices.SortFunc(out, func(a, b ImpactRow) int {
@@ -397,15 +399,17 @@ func impactRows(metrics *OutputDatabaseMetrics, exposures []map[helper.FullRelat
 }
 
 // impactTraffic grades the relation's production rates on the rule the levels use, for what the run blocks on it: it
-// always blocks writes, and reads too when readsBlocked. A pin wins over production.
-func impactTraffic(thresholds grade.Thresholds, name helper.FullRelationName, prod *metricshelper.TableMetrics, readsBlocked bool) ImpactTraffic {
+// always blocks writes, and reads too when readsBlocked. A pin wins over production, and rates averaged over a window
+// shorter than the thresholds trust are left out.
+func impactTraffic(thresholds grade.Thresholds, name helper.FullRelationName, prod *metricshelper.TableMetrics, windowSeconds float64, readsBlocked bool) ImpactTraffic {
+	measured := prod != nil && prod.WritesPerSecond != nil && prod.ScanPerSecond != nil && thresholds.TrustsWindow(windowSeconds)
 	if pin := thresholds.Pin(name).Traffic; pin != nil {
-		return ImpactTraffic{Traffic: *pin, Known: true, Pinned: true}
+		return ImpactTraffic{Traffic: *pin, Known: true, Pinned: true, Measured: measured}
 	}
-	if prod == nil || prod.WritesPerSecond == nil || prod.ScanPerSecond == nil {
+	if !measured {
 		return ImpactTraffic{}
 	}
-	return ImpactTraffic{Traffic: thresholds.Traffic(*prod.ScanPerSecond, *prod.WritesPerSecond, readsBlocked, true), Known: true}
+	return ImpactTraffic{Traffic: thresholds.Traffic(*prod.ScanPerSecond, *prod.WritesPerSecond, readsBlocked, true), Known: true, Measured: true}
 }
 
 // compressRanges writes sorted statement numbers with runs compressed: #3–6, #8, #10.

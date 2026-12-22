@@ -6,7 +6,7 @@ Folder: `internal/metrics` (and `internal/metrics/engines`)
 Measures the effect of a migration. It brackets the migration with a "before" and an "after" capture and lets independent engines turn the difference into output and warnings.
 
 ## Boundaries
-- Owns the before/after timing and the production statistics (row counts, sizes, read/write rates from `pg_stat_user_tables`). `GetProduction` reports whether they were read, and production's version. Failing to read them still aborts the run.
+- Owns the before/after timing and the production statistics (row counts, sizes, read/write rates from `pg_stat_user_tables`, averaged since the last stats reset, else server start). `GetProduction` reports whether they were read, and production's version. Failing to read them still aborts the run.
 - Doesn't analyse SQL itself. The `ClassifierEngine` is the bridge to the analysis core ([pgcatalog](pgcatalog.md) + [pgclassify](pgclassify.md)), and it turns findings into warnings.
 
 ## Key ideas
@@ -20,6 +20,7 @@ Measures the effect of a migration. It brackets the migration with a "before" an
 
 ## Decisions and traps
 - Engines report in different ways. Classifier, WAL and plan regressions add warnings to the shared store. Schema diff only fills the output.
+- Neon drops the statistics when a compute suspends or restarts, so the rates can cover minutes. They stay in the JSON with their window, and grading and the report ignore them below `grading.traffic.min_window`.
 - Only the classifier reports table rewrites, as findings graded on production. No engine compares `relfilenode` before and after the migration.
 - Plan-regression severity still uses its own row-count thresholds (`plan_regression.go`). It is meant to move to the `grading` thresholds and config.
 - An improvement is the regression test run with pre and post swapped, so the two are symmetric: Seq → Bitmap is `same`, since Bitmap → Seq is no regression.

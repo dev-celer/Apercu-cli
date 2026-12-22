@@ -68,15 +68,22 @@ func CatalogOn(t *testing.T, version pgcontract.Version) *pgcatalog.Catalog {
 }
 
 // ProdCatalog is the committed pg17 preview with the committed production snapshot, which tune edits before the
-// catalog is built. The statistics window is set to one second so the S-17 counters read as rates per second.
+// catalog is built. The S-17 counters read as rates per second: once tuned, they are scaled by the statistics window, a
+// day unless tune sets another.
 func ProdCatalog(t *testing.T, tune func(prod *snapshot.Snapshot)) *pgcatalog.Catalog {
 	t.Helper()
 
 	prod, err := snapshot.LoadJSON(filepath.Join(testdata(), "snapshot_pg17_prod.json.gz"))
 	require.NoError(t, err)
-	prod.Header.StatsWindowSeconds = 1
+	prod.Header.StatsWindowSeconds = 24 * 60 * 60
 	if tune != nil {
 		tune(prod)
+	}
+	window := int64(prod.Header.StatsWindowSeconds)
+	for i := range prod.TableStats {
+		s := &prod.TableStats[i]
+		s.SeqScan, s.IdxScan = s.SeqScan*window, s.IdxScan*window
+		s.TupIns, s.TupUpd, s.TupDel = s.TupIns*window, s.TupUpd*window, s.TupDel*window
 	}
 	catalog, err := pgcatalog.NewCatalog(pgcatalog.CatalogOptions{Pre: Preview(t, pgcontract.Version17), Prod: prod})
 	require.NoError(t, err)

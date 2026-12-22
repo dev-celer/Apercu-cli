@@ -4,6 +4,7 @@ import (
 	"apercu-cli/helper/format"
 	metricshelper "apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning"
+	"apercu-cli/internal/pgclassify/grade"
 	"apercu-cli/internal/pgcontract"
 	"bytes"
 	"cmp"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"time"
 	"unicode/utf8"
 )
 
@@ -236,6 +238,9 @@ func (o *PreviewOutput) description(counts WarningCounts, migrationLog bool) []s
 	if !o.Production.StatsRead && o.rule != warning.RuleStepFailed && o.rule != warning.RuleProductionUnread {
 		lines = append(lines, productionUnreachable)
 	}
+	if line := o.statsWindowLine(); line != "" {
+		lines = append(lines, line)
+	}
 	if line := o.versionLine(); line != "" {
 		lines = append(lines, line)
 	}
@@ -310,6 +315,37 @@ func errorSuffix(err string) string {
 		return ""
 	}
 	return ": " + codeSpan(first)
+}
+
+// statsWindowLine warns that production's statistics window is too short to grade traffic on, empty when it is long
+// enough or production wasn't read.
+func (o *PreviewOutput) statsWindowLine() string {
+	m := o.metrics()
+	if !o.Production.StatsRead || m == nil {
+		return ""
+	}
+	thresholds := grade.Default()
+	if m.Grading != nil {
+		thresholds = *m.Grading
+	}
+	window := m.Prod.StatsWindowSeconds
+	if thresholds.TrustsWindow(window) {
+		return ""
+	}
+	return fmt.Sprintf("⏱️ **Production traffic not measured**: its statistics only cover the last %s (minimum %s) since a restart or a stats reset, traffic is graded on pins and defaults",
+		durationPretty(time.Duration(window*float64(time.Second))), durationPretty(thresholds.MinStatsWindow))
+}
+
+// durationPretty writes a duration rounded to the second, without its trailing zero units: 45s, 4m12s, 1h, 1h30m.
+func durationPretty(d time.Duration) string {
+	s := d.Round(time.Second).String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // versionLine is production's version, or the versions the statements were checked against, then the migration and
@@ -616,7 +652,7 @@ func trafficCell(row ImpactRow) string {
 	if row.Traffic.Pinned {
 		s += " (pinned)"
 	}
-	if p := row.Prod; p != nil && p.ScanPerSecond != nil && p.WritesPerSecond != nil {
+	if p := row.Prod; row.Traffic.Measured {
 		s += fmt.Sprintf("<br>%s scans/s · %s writes/s", ratePretty(*p.ScanPerSecond), ratePretty(*p.WritesPerSecond))
 	}
 	return s

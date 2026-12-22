@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"apercu-cli/helper"
 	"apercu-cli/internal/pgclassify/grade"
@@ -36,6 +37,8 @@ type GradingBounds[T int64 | ByteSize] struct {
 type GradingTraffic struct {
 	ReadsPerSecond  GradingRates `yaml:"reads_per_second,omitempty"`
 	WritesPerSecond GradingRates `yaml:"writes_per_second,omitempty"`
+	// MinWindow is the shortest statistics window the rates are graded on, a Go duration: 30m, 1h, 24h.
+	MinWindow *time.Duration `yaml:"min_window,omitempty"`
 }
 
 // GradingRates is the rate from which a traffic is Warm, and from which it is Hot.
@@ -71,6 +74,9 @@ func (g *DatabaseGrading) Thresholds() (grade.Thresholds, error) {
 	thresholds.Bytes = mergeBounds(thresholds.Bytes, g.Workload.Bytes)
 	thresholds.Reads = mergeRates(thresholds.Reads, g.Traffic.ReadsPerSecond)
 	thresholds.Writes = mergeRates(thresholds.Writes, g.Traffic.WritesPerSecond)
+	if g.Traffic.MinWindow != nil {
+		thresholds.MinStatsWindow = *g.Traffic.MinWindow
+	}
 	thresholds.Defaults = mergeDefaults(thresholds.Defaults, g.Defaults)
 
 	for setting, bounds := range map[string]grade.Bounds{"workload.rows": thresholds.Rows, "workload.bytes": thresholds.Bytes} {
@@ -82,6 +88,9 @@ func (g *DatabaseGrading) Thresholds() (grade.Thresholds, error) {
 		if rates.Warm <= 0 || rates.Warm >= rates.Hot {
 			return grade.Thresholds{}, fmt.Errorf("Failed to read grading %s: warm (%g) must be positive and below hot (%g)", setting, rates.Warm, rates.Hot)
 		}
+	}
+	if thresholds.MinStatsWindow < 0 {
+		return grade.Thresholds{}, fmt.Errorf("Failed to read grading traffic.min_window: %s must not be negative", thresholds.MinStatsWindow)
 	}
 
 	for name, pin := range g.Relations {

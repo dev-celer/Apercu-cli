@@ -34,6 +34,7 @@ databases:
         bytes: { small: 512MiB, large: 20GiB }
       traffic:
         writes_per_second: { warm: 0.5, hot: 50 }
+        min_window: 30m
       relations:
         public.events: { traffic: hot }
         public.archive: { traffic: cold, workload: small }

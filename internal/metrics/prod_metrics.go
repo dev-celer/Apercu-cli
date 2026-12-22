@@ -150,9 +150,10 @@ func GetDatabaseStats(db *sql.DB) (metricshelper.DatabaseMetrics, error) {
 	}
 
 	return metricshelper.DatabaseMetrics{
-		TablesMetrics:     tablesStats,
-		ServerVersion:     float32(v),
-		ServerVersionText: versionPart,
-		DatabaseSize:      databaseSize,
+		TablesMetrics:      tablesStats,
+		ServerVersion:      float32(v),
+		ServerVersionText:  versionPart,
+		DatabaseSize:       databaseSize,
+		StatsWindowSeconds: statsAge.Float64,
 	}, nil
 }

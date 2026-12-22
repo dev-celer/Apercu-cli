@@ -338,6 +338,7 @@ func (c *Catalog) HasProdActivity() bool {
 type Activity struct {
 	ReadsPerSecond  float64 // Sequential and index scans.
 	WritesPerSecond float64 // Inserted, updated and deleted tuples.
+	WindowSeconds   float64 // How long the rates are averaged over.
 }
 
 // Activity is the production activity of a snapshot relation, summed over the leaves of a partitioned parent.
@@ -354,5 +355,6 @@ func (c *Catalog) Activity(rel snapshot.Relation) (Activity, bool) {
 	return Activity{
 		ReadsPerSecond:  float64(usage.reads) / window,
 		WritesPerSecond: float64(usage.writes) / window,
+		WindowSeconds:   window,
 	}, true
 }

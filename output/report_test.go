@@ -4,6 +4,7 @@ import (
 	"apercu-cli/helper"
 	metricshelper "apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning"
+	"apercu-cli/internal/pgclassify/grade"
 	"apercu-cli/internal/pgcontract"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
@@ -38,6 +40,9 @@ func explainRun(nodeType, index, relation string, cost float64, cond string) *Ou
 	}}}
 }
 
+// weekSeconds is a production statistics window long enough to trust the rates over.
+const weekSeconds = 7 * 24 * 60 * 60
+
 func tableMetrics(rows, size int64, scans, writes float64) metricshelper.TableMetrics {
 	return metricshelper.TableMetrics{RowCount: rows, TableSize: size, ScanPerSecond: &scans, WritesPerSecond: &writes}
 }
@@ -48,7 +53,7 @@ func unsafeOutput() *PreviewOutput {
 	metrics := NewOutputDatabaseMetrics()
 	metrics.Analysis = analysis
 	payments := tableMetrics(9_800_000, 6_200<<20, 80, 30)
-	metrics.Prod = metricshelper.DatabaseMetrics{TablesMetrics: map[helper.FullRelationName]metricshelper.TableMetrics{
+	metrics.Prod = metricshelper.DatabaseMetrics{StatsWindowSeconds: weekSeconds, TablesMetrics: map[helper.FullRelationName]metricshelper.TableMetrics{
 		ordersRelation.Name:    tableMetrics(48_200_000, 31_400<<20, 1_900, 420),
 		invoicesRelation.Name:  tableMetrics(12_700_000, 8_400<<20, 310, 95),
 		customersRelation.Name: tableMetrics(2_100_000, 1_300<<20, 640, 12),
@@ -152,7 +157,7 @@ func safeOutput() *PreviewOutput {
 		}},
 		{RawSQL: "ANALYZE orders", Command: "ANALYZE"},
 	}, Versions: pgcontract.Between(17, 17)}
-	metrics.Prod = metricshelper.DatabaseMetrics{TablesMetrics: map[helper.FullRelationName]metricshelper.TableMetrics{
+	metrics.Prod = metricshelper.DatabaseMetrics{StatsWindowSeconds: weekSeconds, TablesMetrics: map[helper.FullRelationName]metricshelper.TableMetrics{
 		ordersRelation.Name: tableMetrics(48_200_000, 31_400<<20, 1_900, 420),
 	}}
 	metrics.Storage = OutputDatabaseStorageMetrics{
@@ -437,6 +442,40 @@ func TestDescription_ProductionUnreachable(t *testing.T) {
 	assert.Contains(t, lines(PreviewOutput{rule: warning.RuleHigh}), productionUnreachable, "its own line next to another reason")
 	assert.Equal(t, 1, strings.Count(strings.Join(lines(PreviewOutput{rule: warning.RuleProductionUnread}), "\n"), "Production unreachable"), "not repeated when it is the reason")
 	assert.NotContains(t, lines(PreviewOutput{rule: warning.RuleStepFailed}), productionUnreachable, "a failed step says nothing about production")
+}
+
+func TestStatsWindowLine(t *testing.T) {
+	t.Parallel()
+	metrics := NewOutputDatabaseMetrics()
+	metrics.Prod.StatsWindowSeconds = 252
+	o := PreviewOutput{Production: OutputProduction{StatsRead: true}, Migration: &OutputDatabaseMigration{Metrics: metrics}}
+	assert.Equal(t, "⏱️ **Production traffic not measured**: its statistics only cover the last 4m12s (minimum 1h) since a restart or a stats reset, traffic is graded on pins and defaults",
+		o.statsWindowLine())
+	assert.Contains(t, o.description(WarningCounts{}, false), o.statsWindowLine())
+
+	thresholds := grade.Default()
+	thresholds.MinStatsWindow = 90 * time.Minute
+	metrics.Grading = &thresholds
+	assert.Contains(t, o.statsWindowLine(), "(minimum 1h30m)", "the configured minimum")
+
+	metrics.Prod.StatsWindowSeconds = weekSeconds
+	assert.Empty(t, o.statsWindowLine(), "a window long enough")
+	metrics.Prod.StatsWindowSeconds = 0
+	o.Production.StatsRead = false
+	assert.Empty(t, o.statsWindowLine(), "production unreachable says so on its own line")
+	o.Production.StatsRead, o.Migration = true, nil
+	assert.Empty(t, o.statsWindowLine(), "the run stopped before the metrics")
+}
+
+func TestDurationPretty(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "0s", durationPretty(0))
+	assert.Equal(t, "45s", durationPretty(45*time.Second+300*time.Millisecond))
+	assert.Equal(t, "4m12s", durationPretty(252*time.Second))
+	assert.Equal(t, "4m", durationPretty(4*time.Minute))
+	assert.Equal(t, "1h", durationPretty(time.Hour))
+	assert.Equal(t, "1h30m", durationPretty(90*time.Minute))
+	assert.Equal(t, "1h0m5s", durationPretty(time.Hour+5*time.Second))
 }
 
 func TestVersionLine(t *testing.T) {

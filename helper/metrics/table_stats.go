@@ -15,6 +15,8 @@ type DatabaseMetrics struct {
 	DatabaseSize  int64   `json:"database_size" yaml:"database_size"`
 	ServerVersion float32 `json:"server_version" yaml:"server_version"`
 	// ServerVersionText is server_version as production reports it, which the float can't keep (16.10 reads 16.1)
-	ServerVersionText string                                   `json:"-" yaml:"-"`
-	TablesMetrics     map[helper.FullRelationName]TableMetrics `json:"tables_metrics" yaml:"tables_metrics"`
+	ServerVersionText string `json:"-" yaml:"-"`
+	// StatsWindowSeconds is how long the table rates are averaged over: since the last stats reset or server start
+	StatsWindowSeconds float64                                  `json:"stats_window_seconds" yaml:"stats_window_seconds"`
+	TablesMetrics      map[helper.FullRelationName]TableMetrics `json:"tables_metrics" yaml:"tables_metrics"`
 }

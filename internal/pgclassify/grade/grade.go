@@ -2,6 +2,8 @@
 package grade
 
 import (
+	"time"
+
 	"apercu-cli/helper"
 	"apercu-cli/internal/pgcontract"
 )
@@ -76,6 +78,9 @@ type Thresholds struct {
 	Reads Rates
 	// Writes grades the inserted, updated and deleted tuples per second, counted when the lock blocks writes.
 	Writes Rates
+	// MinStatsWindow is the shortest production statistics window the rates are trusted over. A restart, a scale to
+	// zero or a stats reset starts the window over, and a few minutes of activity don't say how busy a relation is.
+	MinStatsWindow time.Duration
 	// Relations pins data points per relation.
 	Relations map[helper.FullRelationName]Pin
 	// Defaults stand in for the data points production lacks.
@@ -85,12 +90,13 @@ type Thresholds struct {
 // Default is the thresholds used when nothing is configured.
 func Default() Thresholds {
 	return Thresholds{
-		Rows:      Bounds{Small: 100_000, Large: 10_000_000},
-		Bytes:     Bounds{Small: 100 * MiB, Large: 10 * GiB},
-		Reads:     Rates{Warm: 1, Hot: 100},
-		Writes:    Rates{Warm: 1, Hot: 100},
-		Relations: map[helper.FullRelationName]Pin{},
-		Defaults:  Defaults{Rows: pgcontract.WorkloadLarge, Bytes: pgcontract.WorkloadHuge, Traffic: pgcontract.TrafficWarm},
+		Rows:           Bounds{Small: 100_000, Large: 10_000_000},
+		Bytes:          Bounds{Small: 100 * MiB, Large: 10 * GiB},
+		Reads:          Rates{Warm: 1, Hot: 100},
+		Writes:         Rates{Warm: 1, Hot: 100},
+		MinStatsWindow: time.Hour,
+		Relations:      map[helper.FullRelationName]Pin{},
+		Defaults:       Defaults{Rows: pgcontract.WorkloadLarge, Bytes: pgcontract.WorkloadHuge, Traffic: pgcontract.TrafficWarm},
 	}
 }
 
@@ -105,6 +111,11 @@ func (t Thresholds) Traffic(readsPerSecond, writesPerSecond float64, readBlockin
 		traffic = pgcontract.MaxTraffic(traffic, t.Writes.Traffic(writesPerSecond))
 	}
 	return traffic
+}
+
+// TrustsWindow reports whether rates averaged over a statistics window of that many seconds can be graded on.
+func (t Thresholds) TrustsWindow(seconds float64) bool {
+	return seconds > 0 && seconds >= t.MinStatsWindow.Seconds()
 }
 
 // Pin is the pinned data points of a relation.

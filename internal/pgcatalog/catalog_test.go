@@ -900,6 +900,7 @@ func TestProdRowsAndActivity(t *testing.T) {
 	require.True(t, ok)
 	assert.InDelta(t, 10.0, activity.ReadsPerSecond, 1e-9)
 	assert.InDelta(t, 1.0, activity.WritesPerSecond, 1e-9)
+	assert.InDelta(t, 100.0, activity.WindowSeconds, 1e-9)
 
 	// A partitioned parent sums its leaves: events_2025 and events_default.
 	events := catalog.Resolve(name("events"), nil)
