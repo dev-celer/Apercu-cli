@@ -60,9 +60,9 @@ func getExactRowCount(db *sql.DB, schemaName string, tableName string) (int64, e
 func GetDatabaseStats(db *sql.DB) (metricshelper.DatabaseMetrics, error) {
 	tablesStats := make(map[helper.FullRelationName]metricshelper.TableMetrics)
 
-	// Get stats age in seconds
+	// Get stats age in seconds, counted from server start when the stats were never reset (same window as the catalog)
 	var statsAge sql.NullFloat64
-	err := db.QueryRow("/* apercu */SELECT EXTRACT(EPOCH FROM (now() - stats_reset)) AS stats_age_s FROM pg_stat_database WHERE datname = current_database()").Scan(&statsAge)
+	err := db.QueryRow("/* apercu */SELECT EXTRACT(EPOCH FROM (now() - COALESCE(stats_reset, pg_postmaster_start_time()))) AS stats_age_s FROM pg_stat_database WHERE datname = current_database()").Scan(&statsAge)
 	if err != nil {
 		return metricshelper.DatabaseMetrics{}, fmt.Errorf("failed to get prod database stats age: %v", err)
 	}
@@ -114,7 +114,7 @@ func GetDatabaseStats(db *sql.DB) (metricshelper.DatabaseMetrics, error) {
 		}
 
 		var wps, sps *float64
-		if statsAge.Valid && statsAge.Float64 >= 0 {
+		if statsAge.Valid && statsAge.Float64 > 0 {
 			wps = new(float64(s.Writes) / statsAge.Float64)
 			sps = new(float64(s.Scans) / statsAge.Float64)
 		}
