@@ -586,7 +586,7 @@ func (o *PreviewOutput) itemTag(it item) string {
 func itemLink(it item, analysis *pgcontract.MigrationAnalysis) string {
 	switch {
 	case len(it.numbers) == 1:
-		return fmt.Sprintf("#%d %s", it.numbers[0], codeSpan(cropSQL(analysis.Statements[it.numbers[0]-1].RawSQL)))
+		return fmt.Sprintf("%s %s", stmtRef(it.numbers[0]), codeSpan(cropSQL(analysis.Statements[it.numbers[0]-1].RawSQL)))
 	case len(it.numbers) > 1:
 		return compressRanges(it.numbers)
 	}
@@ -708,7 +708,7 @@ func analysisCellsOf(row AnalysisRow) analysisCells {
 	case row.NotAnalysed:
 		note = "not analysed, fails on production"
 	case row.HeldLock != pgcontract.LockNone:
-		note = fmt.Sprintf("held: %s from #%d", lockName(row.HeldLock), row.HeldFrom)
+		note = fmt.Sprintf("held: %s from %s", lockName(row.HeldLock), stmtRef(row.HeldFrom))
 	case row.Blocks() != BlockedNone:
 		note = "blocks " + row.Blocks().String()
 	}
@@ -717,7 +717,7 @@ func analysisCellsOf(row AnalysisRow) analysisCells {
 	}
 
 	if row.HeldUntil > 0 {
-		c.HeldUntil = "#" + strconv.Itoa(row.HeldUntil)
+		c.HeldUntil = stmtRef(row.HeldUntil)
 		if row.HeldUntilCommand != "" {
 			c.HeldUntil += " " + codeSpan(string(row.HeldUntilCommand))
 		}

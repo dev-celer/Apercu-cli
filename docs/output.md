@@ -20,7 +20,7 @@ The shape of a run's result. It is serialised as JSON (`--output-file`) or rende
   - warnings ignored in `apercu.yaml` have no box and no marker.
 
 ## Decisions and traps
-- Statement numbers are 1-based positions in this run's statement list, derived at render time and never stored: a carried-over warning comes from a run whose numbering no longer applies.
+- Statement numbers are 1-based positions in this run's statement list, derived at render time and never stored: a carried-over warning comes from a run whose numbering no longer applies. Write them with `stmtRef`: GitHub links `#N` to an issue, and ignores both `\#` and `&#35;`, so a word joiner (`&#8288;`) follows the `#`.
 - Grouping is presentation only: state, JSON and reconciliation stay per full code, and so do the list headings and bucket counts, so a heading can count more warnings than it shows items.
 - "carried over" (not reproduced this run) comes from `Buckets.Carried`, which stays out of the JSON: there, `warning_status` stays `new` / `open`.
 - What a lock blocks goes through `LockSet` conflicts (reads: ACCESS SHARE, writes: ROW EXCLUSIVE), never ordinals. A statement counts for its own lock plus what its transaction holds on the relation (the lock envelopes), so the closing COMMIT counts in Impact. It is left out of Full analysis, where it shows as "Held until".

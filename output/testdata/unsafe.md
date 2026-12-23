@@ -11,20 +11,20 @@
 
 <sub>Tick a box to ignore that warning from the next run on, untick it to stop ignoring it.</sub>
 
-- [ ] 🔴 **High** · `V-08.public.orders` · #3 `UPDATE orders SET status = 'paid'`<br>the transaction keeps an ACCESS EXCLUSIVE lock while this statement updates the table<br>💡 *Commit before the long statement, then run it in batches* <!-- apercu:w=V-08.public.orders -->
-- [ ] 🔴 **High** · `V-01.public.customers` · #10 `ALTER TABLE invoices ADD CONSTRAINT fk FOREIGN KEY (custome…`<br>no lock_timeout is set, so this statement can wait indefinitely for its locks<br>💡 *Start the migration with `SET lock_timeout`* <!-- apercu:w=V-01.public.customers -->
-- [ ] 🔴 **High** · `V-02.public.invoices` · #12 `ALTER TABLE invoices ALTER COLUMN total SET EXPRESSION AS (…`<br>SET EXPRESSION AS requires PostgreSQL 17, production runs 16 <!-- apercu:w=V-02.public.invoices -->
-- [ ] 🟠 **Medium** · `R-IX-CREATE.public.orders` · #4 `CREATE INDEX orders_status_idx ON orders (status)`<br>every row is read to build the index, and writes wait for the whole build<br>💡 *Use the `CONCURRENTLY` form, outside a transaction* <!-- apercu:w=R-IX-CREATE.public.orders -->
-- [ ] 🟠 **Medium** · `R-AT-ADDFK.public.invoices` · #10 `ALTER TABLE invoices ADD CONSTRAINT fk FOREIGN KEY (custome…`<br>every existing row is read and matched against the referenced table<br>💡 *Add it `NOT VALID`, then `VALIDATE CONSTRAINT` in a later transaction* <!-- apercu:w=R-AT-ADDFK.public.invoices -->
+- [ ] 🔴 **High** · `V-08.public.orders` · #&#8288;3 `UPDATE orders SET status = 'paid'`<br>the transaction keeps an ACCESS EXCLUSIVE lock while this statement updates the table<br>💡 *Commit before the long statement, then run it in batches* <!-- apercu:w=V-08.public.orders -->
+- [ ] 🔴 **High** · `V-01.public.customers` · #&#8288;10 `ALTER TABLE invoices ADD CONSTRAINT fk FOREIGN KEY (custome…`<br>no lock_timeout is set, so this statement can wait indefinitely for its locks<br>💡 *Start the migration with `SET lock_timeout`* <!-- apercu:w=V-01.public.customers -->
+- [ ] 🔴 **High** · `V-02.public.invoices` · #&#8288;12 `ALTER TABLE invoices ALTER COLUMN total SET EXPRESSION AS (…`<br>SET EXPRESSION AS requires PostgreSQL 17, production runs 16 <!-- apercu:w=V-02.public.invoices -->
+- [ ] 🟠 **Medium** · `R-IX-CREATE.public.orders` · #&#8288;4 `CREATE INDEX orders_status_idx ON orders (status)`<br>every row is read to build the index, and writes wait for the whole build<br>💡 *Use the `CONCURRENTLY` form, outside a transaction* <!-- apercu:w=R-IX-CREATE.public.orders -->
+- [ ] 🟠 **Medium** · `R-AT-ADDFK.public.invoices` · #&#8288;10 `ALTER TABLE invoices ADD CONSTRAINT fk FOREIGN KEY (custome…`<br>every existing row is read and matched against the referenced table<br>💡 *Add it `NOT VALID`, then `VALIDATE CONSTRAINT` in a later transaction* <!-- apercu:w=R-AT-ADDFK.public.invoices -->
 - [ ] 🟠 **Medium** · `EXPL_QUERY_BRICKED.queries_exports.sql.243bb78c` · query plan `SELECT id, legacy_ref FROM invoices WHERE created_at > now(…`<br>Query fails after the migration: column "legacy_ref" does not exist <!-- apercu:w=EXPL_QUERY_BRICKED.queries_exports.sql.243bb78c -->
 - [ ] 🟠 **Medium** · `EXPL_QUERY_PLAN_SCAN_REGR.invoices` · query plan `SELECT count(*) FROM invoices WHERE customer_id = $1 AND st…`<br>Plan scan regression on invoices: Index Only Scan -> Seq Scan <!-- apercu:w=EXPL_QUERY_PLAN_SCAN_REGR.invoices -->
-- 🔵 **Low** · `R-IX-DROP` · #11 `DROP INDEX invoices_status_idx`<br>the index and the table behind it are both held at ACCESS EXCLUSIVE<br>💡 *Use the `CONCURRENTLY` form, outside a transaction*
+- 🔵 **Low** · `R-IX-DROP` · #&#8288;11 `DROP INDEX invoices_status_idx`<br>the index and the table behind it are both held at ACCESS EXCLUSIVE<br>💡 *Use the `CONCURRENTLY` form, outside a transaction*
   - [ ] `R-IX-DROP.public.invoices` <!-- apercu:w=R-IX-DROP.public.invoices -->
   - [ ] `R-IX-DROP.public.invoices_status_idx` <!-- apercu:w=R-IX-DROP.public.invoices_status_idx -->
 
 ### ⏳ Still open · 3
 
-- [ ] 🔴 **High** · `V-01.public.invoices` · #10–11<br>no lock_timeout is set, so this statement can wait indefinitely for its locks<br>💡 *Start the migration with `SET lock_timeout`* <!-- apercu:w=V-01.public.invoices -->
+- [ ] 🔴 **High** · `V-01.public.invoices` · #&#8288;10–11<br>no lock_timeout is set, so this statement can wait indefinitely for its locks<br>💡 *Start the migration with `SET lock_timeout`* <!-- apercu:w=V-01.public.invoices -->
 - [ ] 🔴 **High** · `R-AT-TYPE.public.payments` · carried over · `ALTER TABLE payments ALTER COLUMN amount TYPE numeric(12,2)`<br>integer and numeric(12,2) do not share a representation, so every row is rewritten under ACCESS EXCLUSIVE <!-- apercu:w=R-AT-TYPE.public.payments -->
 - [ ] 🔵 **Low** · `MISSING_ENV_VAR.ANALYTICS_URL` · recurring<br>Missing environment variable used in config (ANALYTICS_URL) <!-- apercu:w=MISSING_ENV_VAR.ANALYTICS_URL -->
 
@@ -43,7 +43,7 @@
 <details>
 <summary>2 ignored · untick a box, or remove the <code>apercu.yaml</code> entry, to stop ignoring a warning</summary>
 
-- [x] 🔵 **Low** · `R-AT-RENAMECOL.public.users` · #13 `ALTER TABLE users RENAME COLUMN name TO full_name`<br>~~the column is renamed in the catalog~~ <!-- apercu:w=R-AT-RENAMECOL.public.users -->
+- [x] 🔵 **Low** · `R-AT-RENAMECOL.public.users` · #&#8288;13 `ALTER TABLE users RENAME COLUMN name TO full_name`<br>~~the column is renamed in the catalog~~ <!-- apercu:w=R-AT-RENAMECOL.public.users -->
 - 🔵 **Low** · `HIGH_WAL_VOLUME` · ignored in apercu.yaml<br>~~Migration is estimated to generate 6.6 GiB of WAL on production (17% of production database size)~~
 
 </details>
@@ -52,11 +52,11 @@
 
 | Level | Relation | Size | Traffic | Blocked |
 |---|---|--:|---|---|
-| 🔴 High | `public.customers` | 2.1M rows<br>1.3 GiB | 🌤️ Warm<br>640 scans/s · 12 writes/s | writes in #10 |
-| 🔴 High | `public.invoices` | 12.7M rows<br>8.2 GiB | 🔥 Hot<br>310 scans/s · 95 writes/s | reads + writes in #11<br>writes in #10 |
-| 🔴 High | `public.orders` | 48.2M rows<br>30.7 GiB | 🔥 Hot<br>1.9K scans/s · 420 writes/s | reads + writes in #2–6<br>writes in #9 |
-| 🔴 High | `public.payments` | 9.8M rows<br>6.1 GiB | 🌤️ Warm<br>80 scans/s · 30 writes/s | reads + writes in #14–15 |
-| — | `public.users` | unknown | unknown | reads + writes in #13 |
+| 🔴 High | `public.customers` | 2.1M rows<br>1.3 GiB | 🌤️ Warm<br>640 scans/s · 12 writes/s | writes in #&#8288;10 |
+| 🔴 High | `public.invoices` | 12.7M rows<br>8.2 GiB | 🔥 Hot<br>310 scans/s · 95 writes/s | reads + writes in #&#8288;11<br>writes in #&#8288;10 |
+| 🔴 High | `public.orders` | 48.2M rows<br>30.7 GiB | 🔥 Hot<br>1.9K scans/s · 420 writes/s | reads + writes in #&#8288;2–6<br>writes in #&#8288;9 |
+| 🔴 High | `public.payments` | 9.8M rows<br>6.1 GiB | 🌤️ Warm<br>80 scans/s · 30 writes/s | reads + writes in #&#8288;14–15 |
+| — | `public.users` | unknown | unknown | reads + writes in #&#8288;13 |
 
 ### 🧾 Full analysis
 
@@ -65,10 +65,10 @@
 
 | # | Statement | Relation | Lock | Held until | Operation | Warnings |
 |--:|---|---|---|---|---|---|
-| 2 | `ALTER TABLE orders ADD COLUMN status text` | `public.orders` | ACCESS EXCLUSIVE<br><sub>blocks reads + writes</sub> | #6 `COMMIT` | METADATA |  |
-| 3 | `UPDATE orders SET status = 'paid'` | `public.orders` | ROW EXCLUSIVE<br><sub>held: ACCESS EXCLUSIVE from #2</sub> | #6 `COMMIT` | DML | 🔴 V-08 |
-| 4 | `CREATE INDEX orders_status_idx ON orders (status)` | `public.orders` | SHARE<br><sub>held: ACCESS EXCLUSIVE from #2</sub> | #6 `COMMIT` | SCAN | 🟠 R-IX-CREATE |
-| 5 | `SELECT pg_sleep(1)` | `public.orders` | —<br><sub>held: ACCESS EXCLUSIVE from #2</sub> | #6 `COMMIT` | — |  |
+| 2 | `ALTER TABLE orders ADD COLUMN status text` | `public.orders` | ACCESS EXCLUSIVE<br><sub>blocks reads + writes</sub> | #&#8288;6 `COMMIT` | METADATA |  |
+| 3 | `UPDATE orders SET status = 'paid'` | `public.orders` | ROW EXCLUSIVE<br><sub>held: ACCESS EXCLUSIVE from #&#8288;2</sub> | #&#8288;6 `COMMIT` | DML | 🔴 V-08 |
+| 4 | `CREATE INDEX orders_status_idx ON orders (status)` | `public.orders` | SHARE<br><sub>held: ACCESS EXCLUSIVE from #&#8288;2</sub> | #&#8288;6 `COMMIT` | SCAN | 🟠 R-IX-CREATE |
+| 5 | `SELECT pg_sleep(1)` | `public.orders` | —<br><sub>held: ACCESS EXCLUSIVE from #&#8288;2</sub> | #&#8288;6 `COMMIT` | — |  |
 | 9 | `CREATE TRIGGER orders_audit AFTER UPDATE ON orders EXECUTE…` | `public.orders` | SHARE ROW EXCLUSIVE<br><sub>blocks writes</sub> |  | METADATA |  |
 | 10 | `ALTER TABLE invoices ADD CONSTRAINT fk FOREIGN KEY (custome…` | `public.invoices` | SHARE ROW EXCLUSIVE<br><sub>blocks writes</sub> |  | SCAN | 🔴 V-01<br>🟠 R-AT-ADDFK |
 |  |  | `public.customers` | SHARE ROW EXCLUSIVE<br><sub>blocks writes</sub> |  | SCAN | 🔴 V-01 |
@@ -76,8 +76,8 @@
 |  |  | `public.invoices` | ACCESS EXCLUSIVE<br><sub>blocks reads + writes</sub> |  | METADATA | 🔴 V-01<br>🔵 R-IX-DROP |
 | 12 | `ALTER TABLE invoices ALTER COLUMN total SET EXPRESSION AS (…` | `public.invoices` | —<br><sub>not analysed, fails on production</sub> |  | — | 🔴 V-02 |
 | 13 | `ALTER TABLE users RENAME COLUMN name TO full_name` | `public.users` | ACCESS EXCLUSIVE<br><sub>blocks reads + writes</sub> |  | METADATA |  |
-| 14 | `ALTER TABLE payments ADD COLUMN x int` | `public.payments` | ACCESS EXCLUSIVE<br><sub>blocks reads + writes</sub> | #15 | METADATA |  |
-| 15 | `UPDATE payments SET x = 1` | `public.payments` | ROW EXCLUSIVE<br><sub>held: ACCESS EXCLUSIVE from #14</sub> | #15 | DML |  |
+| 14 | `ALTER TABLE payments ADD COLUMN x int` | `public.payments` | ACCESS EXCLUSIVE<br><sub>blocks reads + writes</sub> | #&#8288;15 | METADATA |  |
+| 15 | `UPDATE payments SET x = 1` | `public.payments` | ROW EXCLUSIVE<br><sub>held: ACCESS EXCLUSIVE from #&#8288;14</sub> | #&#8288;15 | DML |  |
 
 </details>
 

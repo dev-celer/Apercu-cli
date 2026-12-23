@@ -336,15 +336,15 @@ func TestItemParts_Markdown(t *testing.T) {
 		return o.itemParts(item{w: w, kind: kind, numbers: numbers[w.GetFullCode()]}, analysis).markdown([]string{w.GetFullCode()})
 	}
 
-	assert.Equal(t, "- [ ] 🔴 **High** · `V-08.public.orders` · #3 `UPDATE orders SET status = 'paid'`<br>"+findingTexts["V-08"][0]+
+	assert.Equal(t, "- [ ] 🔴 **High** · `V-08.public.orders` · #&#8288;3 `UPDATE orders SET status = 'paid'`<br>"+findingTexts["V-08"][0]+
 		"<br>💡 *"+findingTexts["V-08"][1]+"* <!-- apercu:w=V-08.public.orders -->", line(byCode["V-08.public.orders"], itemNew))
-	assert.Contains(t, line(byCode["V-01.public.invoices"], itemOpen), "· `V-01.public.invoices` · #10–11<br>", "reproduced: no tag, ranges without SQL")
+	assert.Contains(t, line(byCode["V-01.public.invoices"], itemOpen), "· `V-01.public.invoices` · #&#8288;10–11<br>", "reproduced: no tag, ranges without SQL")
 	assert.Contains(t, line(carried, itemOpen), "· `V-01.public.payments` · carried over · `CREATE INDEX ON payments (x)`<br>")
 	assert.Contains(t, line(envVar, itemOpen), "· `MISSING_ENV_VAR.A<B` · recurring<br>Missing environment variable used in config (A&lt;B)", "the message escapes <")
 	assert.Contains(t, line(bricked, itemNew), " · query plan `SELECT 1`<br>")
 
 	fixed := line(byCode["R-IX-CREATE.public.orders"], itemFixed)
-	assert.Contains(t, fixed, "- [ ] 🟠 **Medium** · `R-IX-CREATE.public.orders` · fixed · #4 `CREATE INDEX")
+	assert.Contains(t, fixed, "- [ ] 🟠 **Medium** · `R-IX-CREATE.public.orders` · fixed · #&#8288;4 `CREATE INDEX")
 	assert.Contains(t, fixed, "<br>~~"+findingTexts["R-IX-CREATE"][0]+"~~ <!--", "struck through, no recommendation")
 
 	assert.True(t, strings.HasPrefix(line(carried, itemIgnoredOnPR), "- [x] 🔴 **High** · `V-01.public.payments` · `CREATE INDEX ON payments (x)`<br>~~"))
@@ -371,7 +371,7 @@ func TestGroupItems(t *testing.T) {
 	drop := []string{"R-IX-DROP.public.invoices", "R-IX-DROP.public.invoices_status_idx"}
 	got := group(itemNew, drop...)
 	require.Len(t, got, 1)
-	assert.Equal(t, "- 🔵 **Low** · `R-IX-DROP` · #11 `DROP INDEX invoices_status_idx`<br>"+findingTexts["R-IX-DROP"][0]+"<br>💡 *"+findingTexts["R-IX-DROP"][1]+"*\n"+
+	assert.Equal(t, "- 🔵 **Low** · `R-IX-DROP` · #&#8288;11 `DROP INDEX invoices_status_idx`<br>"+findingTexts["R-IX-DROP"][0]+"<br>💡 *"+findingTexts["R-IX-DROP"][1]+"*\n"+
 		"  - [ ] `R-IX-DROP.public.invoices` <!-- apercu:w=R-IX-DROP.public.invoices -->\n"+
 		"  - [ ] `R-IX-DROP.public.invoices_status_idx` <!-- apercu:w=R-IX-DROP.public.invoices_status_idx -->", got[0])
 

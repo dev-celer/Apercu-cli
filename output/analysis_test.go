@@ -276,11 +276,11 @@ func TestImpactRows(t *testing.T) {
 	}
 
 	assert.Equal(t, []row{
-		{"public.customers", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficCold, Measured: true}, []string{"writes in #10"}},
-		{"public.invoices", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficWarm, Measured: true}, []string{"reads + writes in #11", "writes in #10"}},
-		{"public.orders", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficHot, Measured: true}, []string{"reads + writes in #2–6", "writes in #9"}},
-		{"public.payments", 0, ImpactTraffic{Traffic: pgcontract.TrafficHot, Pinned: true, Measured: true}, []string{"reads + writes in #14–15"}},
-		{"public.users", 0, ImpactTraffic{}, []string{"reads + writes in #13"}},
+		{"public.customers", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficCold, Measured: true}, []string{"writes in #&#8288;10"}},
+		{"public.invoices", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficWarm, Measured: true}, []string{"reads + writes in #&#8288;11", "writes in #&#8288;10"}},
+		{"public.orders", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficHot, Measured: true}, []string{"reads + writes in #&#8288;2–6", "writes in #&#8288;9"}},
+		{"public.payments", 0, ImpactTraffic{Traffic: pgcontract.TrafficHot, Pinned: true, Measured: true}, []string{"reads + writes in #&#8288;14–15"}},
+		{"public.users", 0, ImpactTraffic{}, []string{"reads + writes in #&#8288;13"}},
 	}, rows, "created relations and indexes are left out, the ignored warning on users doesn't count")
 
 	require.NotNil(t, got[2].Prod)
@@ -329,10 +329,10 @@ func TestImpactRows_ShortStatsWindow(t *testing.T) {
 
 func TestCompressRanges(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "#3–6, #8, #10", compressRanges([]int{3, 4, 5, 6, 8, 10}))
-	assert.Equal(t, "#9–11", compressRanges([]int{9, 10, 11}))
-	assert.Equal(t, "#3–4", compressRanges([]int{3, 4}))
-	assert.Equal(t, "#4", compressRanges([]int{4}))
+	assert.Equal(t, "#&#8288;3–6, #&#8288;8, #&#8288;10", compressRanges([]int{3, 4, 5, 6, 8, 10}))
+	assert.Equal(t, "#&#8288;9–11", compressRanges([]int{9, 10, 11}))
+	assert.Equal(t, "#&#8288;3–4", compressRanges([]int{3, 4}))
+	assert.Equal(t, "#&#8288;4", compressRanges([]int{4}))
 	assert.Empty(t, compressRanges(nil))
 }
 

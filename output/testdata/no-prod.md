@@ -17,7 +17,7 @@
 
 | Level | Relation | Size | Traffic | Blocked |
 |---|---|--:|---|---|
-| — | `public.orders` | unknown | unknown | reads + writes in #3–4 |
+| — | `public.orders` | unknown | unknown | reads + writes in #&#8288;3–4 |
 
 ### 🧾 Full analysis
 
@@ -26,6 +26,6 @@
 
 | # | Statement | Relation | Lock | Held until | Operation | Warnings |
 |--:|---|---|---|---|---|---|
-| 3 | `ALTER TABLE orders ADD COLUMN status text NOT NULL DEFAULT…` | `public.orders` | ACCESS EXCLUSIVE<br><sub>blocks reads + writes</sub> | #4 `COMMIT` | METADATA |  |
+| 3 | `ALTER TABLE orders ADD COLUMN status text NOT NULL DEFAULT…` | `public.orders` | ACCESS EXCLUSIVE<br><sub>blocks reads + writes</sub> | #&#8288;4 `COMMIT` | METADATA |  |
 
 </details>

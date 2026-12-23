@@ -413,6 +413,12 @@ func impactTraffic(thresholds grade.Thresholds, name helper.FullRelationName, pr
 	return ImpactTraffic{Traffic: thresholds.Traffic(*prod.ScanPerSecond, *prod.WritesPerSecond, readsBlocked, true), Measured: true}
 }
 
+// stmtRef writes statement number n as #n, with an invisible word joiner after the # so GitHub does not link it to
+// an issue: GitHub ignores both `\#` and `&#35;`.
+func stmtRef(n int) string {
+	return fmt.Sprintf("#&#8288;%d", n)
+}
+
 // compressRanges writes sorted statement numbers with runs compressed: #3–6, #8, #10.
 func compressRanges(numbers []int) string {
 	var parts []string
@@ -422,9 +428,9 @@ func compressRanges(numbers []int) string {
 			j++
 		}
 		if j == i {
-			parts = append(parts, fmt.Sprintf("#%d", numbers[i]))
+			parts = append(parts, stmtRef(numbers[i]))
 		} else {
-			parts = append(parts, fmt.Sprintf("#%d–%d", numbers[i], numbers[j]))
+			parts = append(parts, fmt.Sprintf("%s–%d", stmtRef(numbers[i]), numbers[j]))
 		}
 		i = j + 1
 	}
