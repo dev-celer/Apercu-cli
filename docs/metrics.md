@@ -6,7 +6,7 @@ Folder: `internal/metrics` (and `internal/metrics/engines`)
 Measures the effect of a migration. It brackets the migration with a "before" and an "after" capture and lets independent engines turn the difference into output and warnings.
 
 ## Boundaries
-- Owns the before/after timing and the production statistics (row counts, sizes, read/write rates from `pg_stat_user_tables`, averaged since the last stats reset, else server start). `GetProduction` reports whether they were read, and production's version. Failing to read them still aborts the run.
+- Owns the before/after timing and the production statistics (row counts, sizes, read/write rates from `pg_stat_user_tables`, averaged since the last stats reset, else server start). `GetProduction` reports whether they were read, production's version, or the error that kept them out. Failing to read them doesn't stop the run: the engines get no production connection and empty statistics, and fall back on pins, defaults and the preview.
 - Doesn't analyse SQL itself. The `ClassifierEngine` is the bridge to the analysis core ([pgcatalog](pgcatalog.md) + [pgclassify](pgclassify.md)), and it turns findings into warnings.
 
 ## Key ideas

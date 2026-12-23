@@ -59,6 +59,9 @@ func (e *ClassifierEngine) CollectPreMigrationMetrics() error {
 	e.pre = pre
 
 	// Without production the classifier still runs, grading sizes and activity on the pins and defaults
+	if e.prodDb == nil {
+		return nil
+	}
 	prod, err := snapshot.Collect(ctx, e.prodDb, snapshot.CollectOptions{Source: snapshot.SourceProd, PIT: snapshot.PITPre, ProdAvailable: true})
 	if err != nil {
 		slog.Warn("Failed to capture the production database, findings will be graded on the default values", "error", err)

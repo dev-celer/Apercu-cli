@@ -203,6 +203,7 @@ func noProdOutput() *PreviewOutput {
 	envVar := &warning.NewMissingEnvVarsWarnings("SENTRY_DSN")[0]
 
 	o := NewPreviewOutput()
+	o.Production = OutputProduction{Error: "failed to get prod database stats age: dial tcp 10.0.0.12:5432: connect: connection refused"}
 	o.Migration = &OutputDatabaseMigration{Count: 1, Metrics: metrics}
 	o.Warnings.AddWarning(envVar)
 	o.SetWarningBuckets(warning.Buckets{New: warning.Warnings{envVar}})
@@ -439,9 +440,13 @@ func TestReason(t *testing.T) {
 func TestDescription_ProductionUnreachable(t *testing.T) {
 	t.Parallel()
 	lines := func(o PreviewOutput) []string { return o.description(WarningCounts{}, false) }
-	assert.Contains(t, lines(PreviewOutput{rule: warning.RuleHigh}), productionUnreachable, "its own line next to another reason")
-	assert.Equal(t, 1, strings.Count(strings.Join(lines(PreviewOutput{rule: warning.RuleProductionUnread}), "\n"), "Production unreachable"), "not repeated when it is the reason")
-	assert.NotContains(t, lines(PreviewOutput{rule: warning.RuleStepFailed}), productionUnreachable, "a failed step says nothing about production")
+	refused := OutputProduction{Error: "dial tcp: connection refused\nmore detail"}
+	const line = productionUnreachable + "<br>`dial tcp: connection refused`"
+	assert.Contains(t, lines(PreviewOutput{rule: warning.RuleHigh, Production: refused}), line, "its own line next to another reason, the first line of the error under it")
+	assert.Equal(t, line, lines(PreviewOutput{rule: warning.RuleProductionUnread, Production: refused})[0], "as the reason too")
+	assert.Equal(t, 1, strings.Count(strings.Join(lines(PreviewOutput{rule: warning.RuleProductionUnread, Production: refused}), "\n"), "Production unreachable"), "not repeated when it is the reason")
+	assert.NotContains(t, lines(PreviewOutput{rule: warning.RuleStepFailed}), productionUnreachable, "a step that failed before production was read says nothing about it")
+	assert.Contains(t, lines(PreviewOutput{rule: warning.RuleStepFailed, Production: refused}), line, "one that failed after production was left out still says so")
 }
 
 func TestStatsWindowLine(t *testing.T) {

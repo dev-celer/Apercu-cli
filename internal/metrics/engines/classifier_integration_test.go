@@ -75,6 +75,31 @@ func TestClassifierEngine_WarnsOnBlockingStatements(t *testing.T) {
 	}
 }
 
+// Without production the engine still classifies, grading on the defaults and checking every supported version.
+func TestClassifierEngine_WithoutProduction(t *testing.T) {
+	db := classifytest.StartPostgres(t, 17)
+	_, err := db.Exec(`CREATE TABLE public.orders (id bigint PRIMARY KEY, total int)`)
+	require.NoError(t, err)
+
+	store := warning.NewWarningStore()
+	engine, err := NewClassifierEngine(nil, db, nil, store)
+	require.NoError(t, err)
+	require.NoError(t, engine.CollectPreMigrationMetrics())
+
+	const statement = "CREATE INDEX orders_total_idx ON public.orders (total)"
+	_, err = db.Exec(statement)
+	require.NoError(t, err)
+	engine.SendPgProxyLogs(proxyLogs(t, statement))
+	require.NoError(t, engine.CollectPostMigrationMetrics())
+
+	require.Len(t, engine.Analysis.Statements, 1)
+	finding := classifytest.FindingOf(t, engine.Analysis.Statements[0], "R-IX-CREATE")
+	assert.Equal(t, pgcontract.LevelMedium, finding.Level, "a Large scan by default, on Warm traffic by default")
+	assert.Equal(t, pgcontract.GradingSourceDefault, finding.GradingSource)
+	assert.NotEqual(t, pgcontract.Exactly(17), engine.Analysis.Versions, "no production to pin the version")
+	assert.Contains(t, fullCodes(store.GetWarnings()), "R-IX-CREATE.public.orders", "graded findings still warn")
+}
+
 // Syntax production's version refuses gives a High warning on every relation the statement names.
 func TestClassifierEngine_WarnsOnRefusedSyntax(t *testing.T) {
 	db := classifytest.StartPostgres(t, 16)

@@ -1,7 +1,7 @@
 <!-- apercu:report -->
 ## Aperçu &nbsp;![Review before merge](https://img.shields.io/badge/Review_before_merge-bf8700?style=for-the-badge)
 
-- ⚠️ **Production unreachable**: locks were not graded against its size and traffic, review the full analysis by hand
+- ⚠️ **Production unreachable**: locks were not graded against its size and traffic, review the full analysis by hand<br>`failed to get prod database stats age: dial tcp 10.0.0.12:5432: connect: connection refused`
 - 🐘 PostgreSQL version unknown, statements checked against 15–18 · 1 migration · 4 statements
 - 📦 Database size **+3.1 MiB** on the preview, no production estimate
 - 📝 WAL generated **9.2 MiB** on the preview, no production estimate

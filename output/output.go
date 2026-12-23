@@ -93,6 +93,8 @@ type OutputProduction struct {
 	StatsRead bool `yaml:"stats_read" json:"stats_read"`
 	// Production's server_version, such as 16.4
 	ServerVersion string `yaml:"server_version,omitempty" json:"server_version,omitempty"`
+	// Error is why production statistics could not be read
+	Error string `yaml:"error,omitempty" json:"error,omitempty"`
 }
 
 type OutputDatabaseMigration struct {
@@ -120,6 +122,14 @@ type OutputDatabaseMetrics struct {
 	Analysis   *pgcontract.MigrationAnalysis           `yaml:"analysis,omitempty" json:"analysis,omitempty"`
 	// Grading is the thresholds the analysis was graded on, nil for the defaults
 	Grading *grade.Thresholds `yaml:"-" json:"-"`
+}
+
+// thresholds is the thresholds the analysis was graded on.
+func (m *OutputDatabaseMetrics) thresholds() grade.Thresholds {
+	if m.Grading != nil {
+		return *m.Grading
+	}
+	return grade.Default()
 }
 
 func NewOutputDatabaseMetrics() *OutputDatabaseMetrics {

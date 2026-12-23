@@ -9,13 +9,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	_ "github.com/lib/pq"
 )
 
 type MetricsHandler struct {
-	engines   []engines.MetricEngine
-	output    *output.OutputDatabaseMetrics
+	engines    []engines.MetricEngine
+	output     *output.OutputDatabaseMetrics
+	production output.OutputProduction
+	// prodDb is nil when production statistics could not be read
 	prodDb    *sql.DB
 	previewDb *sql.DB
 }
@@ -26,37 +29,39 @@ func NewMetricsHandler(prodDbUrl, previewDbUrl string, dbConfig *config.Database
 		return nil, errors.New(fmt.Sprintf("Failed to connect to prod database: %v", err))
 	}
 
+	// Without production statistics the run goes on without production: the engines fall back on pins and defaults,
+	// and the report says production was unreachable
 	prodMetrics, err := GetDatabaseStats(prodDb)
+	production := output.OutputProduction{StatsRead: err == nil, ServerVersion: prodMetrics.ServerVersionText}
 	if err != nil {
+		slog.Warn("Failed to read the production statistics, the preview goes on without production", "error", err)
 		_ = prodDb.Close()
-		return nil, err
+		prodDb, production.Error = nil, err.Error()
 	}
 	metricsOutput := output.NewOutputDatabaseMetrics()
 	metricsOutput.Prod = prodMetrics
 
-	previewDb, err := sql.Open("postgres", previewDbUrl)
+	h := &MetricsHandler{output: metricsOutput, production: production, prodDb: prodDb}
+	h.previewDb, err = sql.Open("postgres", previewDbUrl)
 	if err != nil {
-		_ = prodDb.Close()
+		h.Close()
 		return nil, errors.New(fmt.Sprintf("Failed to connect to preview database: %v", err))
 	}
-	enginesObj, err := initializeEngines(prodDb, previewDb, prodMetrics, dbConfig, store)
+	h.engines, err = initializeEngines(prodDb, h.previewDb, prodMetrics, dbConfig, store)
 	if err != nil {
-		_ = prodDb.Close()
-		_ = previewDb.Close()
+		h.Close()
 		return nil, err
 	}
-
-	return &MetricsHandler{
-		engines:   enginesObj,
-		output:    metricsOutput,
-		prodDb:    prodDb,
-		previewDb: previewDb,
-	}, nil
+	return h, nil
 }
 
 func (h *MetricsHandler) Close() {
-	_ = h.prodDb.Close()
-	_ = h.previewDb.Close()
+	if h.prodDb != nil {
+		_ = h.prodDb.Close()
+	}
+	if h.previewDb != nil {
+		_ = h.previewDb.Close()
+	}
 }
 
 // initializeEngines is used to call all constructor for every metrics engines
@@ -106,7 +111,7 @@ func (h *MetricsHandler) CollectPostMigrationMetrics(pgProxyLogs string) error {
 
 // GetProduction reports what was read from production: its statistics, read when the handler was created, and version.
 func (h *MetricsHandler) GetProduction() output.OutputProduction {
-	return output.OutputProduction{StatsRead: true, ServerVersion: h.output.Prod.ServerVersionText}
+	return h.production
 }
 
 func (h *MetricsHandler) GetOutput() (*output.OutputDatabaseMetrics, error) {

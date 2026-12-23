@@ -276,10 +276,10 @@ func TestImpactRows(t *testing.T) {
 	}
 
 	assert.Equal(t, []row{
-		{"public.customers", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficCold, Known: true, Measured: true}, []string{"writes in #10"}},
-		{"public.invoices", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficWarm, Known: true, Measured: true}, []string{"reads + writes in #11", "writes in #10"}},
-		{"public.orders", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficHot, Known: true, Measured: true}, []string{"reads + writes in #2–6", "writes in #9"}},
-		{"public.payments", 0, ImpactTraffic{Traffic: pgcontract.TrafficHot, Known: true, Pinned: true, Measured: true}, []string{"reads + writes in #14–15"}},
+		{"public.customers", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficCold, Measured: true}, []string{"writes in #10"}},
+		{"public.invoices", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficWarm, Measured: true}, []string{"reads + writes in #11", "writes in #10"}},
+		{"public.orders", warning.WarningLevelHigh, ImpactTraffic{Traffic: pgcontract.TrafficHot, Measured: true}, []string{"reads + writes in #2–6", "writes in #9"}},
+		{"public.payments", 0, ImpactTraffic{Traffic: pgcontract.TrafficHot, Pinned: true, Measured: true}, []string{"reads + writes in #14–15"}},
 		{"public.users", 0, ImpactTraffic{}, []string{"reads + writes in #13"}},
 	}, rows, "created relations and indexes are left out, the ignored warning on users doesn't count")
 
@@ -323,7 +323,7 @@ func TestImpactRows_ShortStatsWindow(t *testing.T) {
 	assert.Equal(t, ImpactTraffic{}, got[2].Traffic, "rates over five minutes are not trusted")
 	require.NotNil(t, got[2].Prod, "the size still is")
 	assert.Equal(t, "public.payments", got[3].Relation.String())
-	assert.Equal(t, ImpactTraffic{Traffic: pgcontract.TrafficHot, Known: true, Pinned: true}, got[3].Traffic, "a pin still holds")
+	assert.Equal(t, ImpactTraffic{Traffic: pgcontract.TrafficHot, Pinned: true}, got[3].Traffic, "a pin still holds")
 	assert.Equal(t, "🔥 Hot (pinned)", trafficCell(got[3]), "without the untrusted rates")
 }
 

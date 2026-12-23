@@ -4,7 +4,6 @@ import (
 	"apercu-cli/helper/format"
 	metricshelper "apercu-cli/helper/metrics"
 	"apercu-cli/helper/warning"
-	"apercu-cli/internal/pgclassify/grade"
 	"apercu-cli/internal/pgcontract"
 	"bytes"
 	"cmp"
@@ -232,11 +231,16 @@ func badge(label, color string) string {
 
 const productionUnreachable = "⚠️ **Production unreachable**: locks were not graded against its size and traffic, review the full analysis by hand"
 
+// productionUnreachableLine says production was left out, then the first line of the error that kept it out.
+func (o *PreviewOutput) productionUnreachableLine() string {
+	return productionUnreachable + errorSuffix("<br>", o.Production.Error)
+}
+
 // description is the bullet list under the title: why the decision, production, size, WAL, then the bucket counts.
 func (o *PreviewOutput) description(counts WarningCounts, migrationLog bool) []string {
 	lines := []string{o.reason(counts, migrationLog)}
-	if !o.Production.StatsRead && o.rule != warning.RuleStepFailed && o.rule != warning.RuleProductionUnread {
-		lines = append(lines, productionUnreachable)
+	if o.Production.Error != "" && o.rule != warning.RuleProductionUnread {
+		lines = append(lines, o.productionUnreachableLine())
 	}
 	if line := o.statsWindowLine(); line != "" {
 		lines = append(lines, line)
@@ -253,18 +257,18 @@ func (o *PreviewOutput) description(counts WarningCounts, migrationLog bool) []s
 func (o *PreviewOutput) reason(counts WarningCounts, migrationLog bool) string {
 	switch o.rule {
 	case warning.RuleStepFailed:
-		return fmt.Sprintf("💥 **The preview failed while %s**%s", stepPhrase(o.FailedStep), errorSuffix(o.Error))
+		return fmt.Sprintf("💥 **The preview failed while %s**%s", stepPhrase(o.FailedStep), errorSuffix(": ", o.Error))
 	case warning.RuleMigrationFailed:
 		if migrationLog {
 			return "💥 **The migration failed**, see the log below"
 		}
-		return "💥 **The migration failed**" + errorSuffix(o.Error)
+		return "💥 **The migration failed**" + errorSuffix(": ", o.Error)
 	case warning.RuleHigh:
 		return "⛔ " + openWarnings(counts, warning.WarningLevelHigh)
 	case warning.RuleMedium:
 		return "⚠️ " + openWarnings(counts, warning.WarningLevelMedium)
 	case warning.RuleProductionUnread:
-		return productionUnreachable
+		return o.productionUnreachableLine()
 	}
 	if counts.New+counts.Open > 0 {
 		return "✅ **No High or Medium warning is open**"
@@ -308,13 +312,13 @@ func stepPhrase(step FailedStep) string {
 	return "running " + strings.ReplaceAll(string(step), "_", " ")
 }
 
-// errorSuffix is the first line of the error as a code span, after a colon.
-func errorSuffix(err string) string {
+// errorSuffix is sep then the first line of the error as a code span, empty without one.
+func errorSuffix(sep, err string) string {
 	first, _, _ := strings.Cut(strings.TrimSpace(err), "\n")
 	if first = strings.TrimSpace(first); first == "" {
 		return ""
 	}
-	return ": " + codeSpan(first)
+	return sep + codeSpan(first)
 }
 
 // statsWindowLine warns that production's statistics window is too short to grade traffic on, empty when it is long
@@ -324,10 +328,7 @@ func (o *PreviewOutput) statsWindowLine() string {
 	if !o.Production.StatsRead || m == nil {
 		return ""
 	}
-	thresholds := grade.Default()
-	if m.Grading != nil {
-		thresholds = *m.Grading
-	}
+	thresholds := m.thresholds()
 	window := m.Prod.StatsWindowSeconds
 	if thresholds.TrustsWindow(window) {
 		return ""
@@ -645,15 +646,15 @@ func impactCellsOf(row ImpactRow) impactCells {
 
 // trafficCell is the traffic category of what the run blocks on the relation, then production's rates.
 func trafficCell(row ImpactRow) string {
-	if !row.Traffic.Known {
+	if !row.Traffic.Known() {
 		return "unknown"
 	}
 	s := trafficLabel(row.Traffic.Traffic)
 	if row.Traffic.Pinned {
 		s += " (pinned)"
 	}
-	if p := row.Prod; row.Traffic.Measured {
-		s += fmt.Sprintf("<br>%s scans/s · %s writes/s", ratePretty(*p.ScanPerSecond), ratePretty(*p.WritesPerSecond))
+	if row.Traffic.Measured {
+		s += fmt.Sprintf("<br>%s scans/s · %s writes/s", ratePretty(*row.Prod.ScanPerSecond), ratePretty(*row.Prod.WritesPerSecond))
 	}
 	return s
 }
